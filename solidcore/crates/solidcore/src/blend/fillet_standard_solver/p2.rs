@@ -2042,9 +2042,7 @@ impl VariableRadiusFs {
 
         let t = at(x, *num_parameters, OP)?;
         *num_parameters = plus(*num_parameters, 1, OP)?;
-        let [offset_distance, lp, _] =
-            self.law
-                .evaluate(t, &self.law_interval, self.law_orientation)?;
+        let [offset_distance, lp, _] = self.law_values(t)?;
 
         let [o0, o1] = self.curve_based.solver.orientations;
         let uv = Point2::new(at(x, surf1_off, OP)?, at(x, plus(surf1_off, 1, OP)?, OP)?);

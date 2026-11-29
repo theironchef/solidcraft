@@ -54,6 +54,14 @@
 //! | [`JacobianSurfaces`]                                     | the `rpSurface1`, `rpSurface2` arguments of `LoadJacobian` |
 //!
 //! Deviations:
+//! - **The radius law read by arc length past the edge curve.** (not upstream,
+//!   tangency-labs/solidcraft#20705) Past the edge curve's ends the variable solver runs on
+//!   along upstream's `G1` continuation, the end's tangent line, whose parameter speed is not
+//!   the end's. Upstream reads the radius law by that parameter, so the radius by distance
+//!   along the round turned at the curve's end: a corner of the balls that neither the law
+//!   nor the faces have, over which the skin's hold (`FlushCurve`) split the spans to its
+//!   station cap. [`VariableRadiusFs::law_values`] reads it there by arc length instead
+//!   ([`CurveBasedFs::run_on_by_arc_length`]); the curve itself is upstream's.
 //! - **Rails that meet end at one point.** (WR-594, the fork's tangency-labs/smlib
 //!   `5fdefb9`; no longer opt-in) `CircularCrossSectionFsg::create_surface_from_curves`
 //!   moves both rails' end control points to their midpoint at an end where they lie
@@ -1892,6 +1900,28 @@ impl CurveBasedFs {
         num_derivs: usize,
     ) -> Result<Vec<Vec3>> {
         const OP: &str = OP_BASE;
+        let (parameter, use_extended) = self.base_parameter(parameter)?;
+
+        // evaluate the curve (`SmCurve::Evaluate`'s default `bNonZeroTangents = TRUE`)
+        match (&self.extended, use_extended) {
+            (Some(e), true) => e.evaluate(parameter, num_derivs, true, true),
+            _ => self
+                .original
+                .as_ref()
+                .ok_or_else(|| SolidError::invalid_input(OP, "no original curve"))?
+                .evaluate(k, parameter, num_derivs, true, true),
+        }
+    }
+
+    /// The part of `EvaluateBaseCurve` before its evaluation: `parameter` snapped to the
+    /// (extended) curve's ends within the tolerance, the original extended `G1` when it is
+    /// still outside, and whether the extension is the curve evaluated there.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`CurveBasedFs::evaluate_base_curve`] but the evaluation's.
+    fn base_parameter(&mut self, parameter: f64) -> Result<(f64, bool)> {
+        const OP: &str = OP_BASE;
         let original = self
             .original
             .as_ref()
@@ -1961,16 +1991,73 @@ impl CurveBasedFs {
                 use_extended = true;
             }
         }
+        Ok((parameter, use_extended))
+    }
 
-        // evaluate the curve (`SmCurve::Evaluate`'s default `bNonZeroTangents = TRUE`)
-        match (&self.extended, use_extended) {
-            (Some(e), true) => e.evaluate(parameter, num_derivs, true, true),
-            _ => self
-                .original
-                .as_ref()
-                .ok_or_else(|| SolidError::invalid_input(OP, "no original curve"))?
-                .evaluate(k, parameter, num_derivs, true, true),
+    /// Not upstream (tangency-labs/solidcraft#20705): where `parameter` lies past the
+    /// original curve's ends (beyond the snapping tolerance) on its `G1` continuation, how a
+    /// law read by the curve's parameter is read there by arc length instead. The
+    /// continuation is the end's tangent line (upstream's `G1` extension: one straight span
+    /// from the end, each further one on the same line), so the arc length from the end is
+    /// the chord `s = |C(t) - C(end)|`; it is read at `end ± s / |C'(end)|`, the parameter
+    /// the curve would have there had it run on at the speed it has at its end. Returns that
+    /// parameter `τ` with `dτ/dt = |C'(t)| / |C'(end)|` and `d²τ/dt²`. `None` inside the
+    /// original's interval, for a curve that is not B-spline based, and where the curve is
+    /// not continued there by an extension (a G1-closed curve, evaluated round its loop).
+    ///
+    /// # Errors
+    ///
+    /// Those of the extension ([`CurveBasedFs::evaluate_base_curve`]) and the evaluations.
+    pub fn run_on_by_arc_length(&mut self, parameter: f64) -> Result<Option<[f64; 3]>> {
+        let Some(original) = self.original.as_ref() else {
+            return Ok(None);
+        };
+        let ivl = original.natural_interval();
+        let scaled_tol = EFF_ZERO * (1.0 + ivl.min().abs() + ivl.max().abs());
+        let past_max = parameter > ivl.max() + scaled_tol;
+        if !past_max && parameter >= ivl.min() - scaled_tol {
+            return Ok(None);
         }
+        let end = if past_max { ivl.max() } else { ivl.min() };
+        let end_pv = match bspline_part(original)? {
+            Some(bsc) => bsc.evaluate(end, 1, true, true)?,
+            None => return Ok(None),
+        };
+        let (t, use_extended) = self.base_parameter(parameter)?;
+        let Some(extended) = self.extended.as_ref().filter(|_| use_extended) else {
+            return Ok(None);
+        };
+        if !extended.natural_interval().contains_value(t, 0.0) {
+            return Ok(None);
+        }
+        let pv = extended.evaluate(t, 2, true, true)?;
+        let (Some(&c), Some(&d1), Some(&d2), Some(&c_end), Some(&d_end)) = (
+            pv.first(),
+            pv.get(1),
+            pv.get(2),
+            end_pv.first(),
+            end_pv.get(1),
+        ) else {
+            return Err(defect(
+                OP_BASE,
+                "a B-spline curve's evaluation returned fewer than the point and derivatives \
+                 it was asked for, which it always returns",
+            ));
+        };
+        let end_speed = d_end.length();
+        let speed = d1.length();
+        if !(end_speed > 0.0 && speed > 0.0) {
+            return Ok(None);
+        }
+        let s = (c - c_end).length();
+        let law_t = if past_max {
+            end + s / end_speed
+        } else {
+            end - s / end_speed
+        };
+        let rate = speed / end_speed;
+        let rate_dt = d1.dot(d2) / (speed * end_speed);
+        Ok(Some([law_t, rate, rate_dt]))
     }
 }
 
@@ -2348,14 +2435,36 @@ impl VariableRadiusFs {
             .copied()
             .ok_or_else(|| SolidError::invalid_input(OP_VR, "no user doubles"))?;
         // (status ignored upstream: the values are then undefined)
-        let values = self
-            .law
-            .evaluate(t, &self.law_interval, self.law_orientation)?;
+        let values = self.law_values(t)?;
         let [radius, _, _] = values;
 
         // save fillet radius and set OffsetSurface offset distances
         self.curve_based.solver.set_offsets(radius)?;
         Ok(radius)
+    }
+
+    /// The law's radius and its first two derivatives by the edge curve's parameter at `t`
+    /// (`SmFilletLaw::Evaluate` over the law interval and orientation). Not upstream
+    /// (tangency-labs/solidcraft#20705): past the edge curve's ends, where the solver runs on
+    /// along its `G1` continuation, the law is read by arc length
+    /// ([`CurveBasedFs::run_on_by_arc_length`]). Read by the continuation's parameter, whose
+    /// speed is not the end's, the radius by distance along the round turned at the curve's
+    /// end, a corner of the balls neither the law nor the faces have; the skin's hold
+    /// (`FlushCurve`) split the spans about it to its station cap.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`FilletLaw::evaluate`] and [`CurveBasedFs::run_on_by_arc_length`].
+    pub fn law_values(&mut self, t: f64) -> Result<[f64; 3]> {
+        let Some([law_t, rate, rate_dt]) = self.curve_based.run_on_by_arc_length(t)? else {
+            return self
+                .law
+                .evaluate(t, &self.law_interval, self.law_orientation);
+        };
+        let [r, dr, ddr] = self
+            .law
+            .evaluate(law_t, &self.law_interval, self.law_orientation)?;
+        Ok([r, dr * rate, ddr * rate * rate + dr * rate_dt])
     }
 }
 
@@ -3958,6 +4067,77 @@ mod tests {
             SolidError::blend_trace(OP_BASE, TraceFailure::CurveNotExtendable)
         );
         assert_eq!(fs.type_string(), "SmCurveBasedFS_TYPE");
+    }
+
+    /// tangency-labs/solidcraft#20705: past a rational arc's ends the edge curve runs on along
+    /// its tangent line (upstream's G1 extension) at a speed that is not the end's, and the
+    /// variable solver reads its radius law there by arc length. A law linear in the edge's
+    /// parameter, 2 to 4 over the arc, grows by distance along the round at its end slope
+    /// `(2 / len) / |C'(end)|` past either end: `r = r_end ± 2 s / (len |C'(end)|)` at the
+    /// chord `s` from the end (the run-on is straight), with `dr/ds` the end's. Read by the
+    /// extension's parameter, `dr/ds` jumped at the end, where the extension's speed is not
+    /// the arc's.
+    #[test]
+    fn variable_radius_law_runs_on_by_arc_length_past_the_edge_curve() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::nurbs::b_spline_curve::NurbCircleParam;
+        let k = &Kernel::default();
+        let frame = Axis2Placement::new(p(0.0, 0.0, 720.0), Vec3::X, Vec3::Y);
+        let arc = BSplineCurve::create_circle_segment(
+            3,
+            &frame,
+            960.0,
+            -90.0,
+            0.0,
+            NurbCircleParam::Quadratic,
+        )
+        .expect("arc");
+        let ivl = arc.natural_interval();
+        let len = ivl.length();
+        let mut cb = CurveBasedFs::new(1e-6, 0.5, 0.03);
+        cb.set_original_curve(Some(Curve::from(arc.clone())));
+        let mut fs = VariableRadiusFs {
+            curve_based: cb,
+            law: FilletLaw::new(FilletLawKind::Linear {
+                start_radius: 2.0,
+                end_radius: 4.0,
+            }),
+            law_orientation: false,
+            law_interval: ivl,
+        };
+        // inside the curve: the law by its parameter, to the bit
+        let mid = ivl.evaluate(0.3);
+        let by_t = fs.law.evaluate(mid, &ivl, false).expect("law");
+        assert_eq!(fs.law_values(mid).expect("values"), by_t);
+        for (end, out, r_end) in [(ivl.max(), 1.0, 4.0), (ivl.min(), -1.0, 2.0)] {
+            let at_end = arc.evaluate(end, 1, true, true).expect("end");
+            let end_speed = at_end[1].length();
+            let slope_s = 2.0 / len / end_speed;
+            for step in [1e-6, 0.02, 0.05] {
+                let t = end + out * step * len;
+                let c = fs.curve_based.evaluate_base_curve(k, t, 1).expect("run-on");
+                let s = (c[0] - at_end[0]).length();
+                let [r, dr, ddr] = fs.law_values(t).expect("values");
+                let want = r_end + out * slope_s * s;
+                assert!(
+                    (r - want).abs() < 1e-9 * want,
+                    "{r} at s = {s}, want {want}"
+                );
+                let dr_ds = dr / c[1].length();
+                assert!(
+                    (dr_ds - slope_s).abs() < 1e-9 * slope_s,
+                    "dr/ds {dr_ds} at s = {s}, the end's {slope_s}"
+                );
+                assert!(ddr.is_finite());
+                if step == 1e-6 {
+                    // read by the extension's parameter, the slope by distance turns
+                    let [_, dr_t, _] = fs.law.evaluate(t, &ivl, false).expect("law");
+                    let jump = (dr_t / c[1].length() - slope_s).abs() / slope_s;
+                    assert!(jump > 0.1, "by parameter the slope jumps by only {jump}");
+                }
+            }
+            fs.curve_based.extended = None;
+        }
     }
 
     #[test]

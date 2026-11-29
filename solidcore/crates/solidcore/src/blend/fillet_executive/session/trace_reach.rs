@@ -241,11 +241,14 @@ pub(crate) fn extend_trace_to_its_rails(
         let law_ivl = vr.fillet_law_interval();
         let past = 5.0 * factor * law_ivl.length();
         let traced = Extent1d::from_min_max(law_ivl.min() - past, law_ivl.max() + past);
+        // (a copy: past the edge curve's ends the law is read by arc length along its
+        // extension, which these stations must not build in the solver's own curve)
+        let mut probe = vr.clone();
         for i in 0..=64 {
             let t = traced.evaluate(f64::from(i) / 64.0);
             // SmVariableRadiusFS::GetFilletRadius; a failed evaluation is its error, not
             // its status number as a radius (#21908)
-            let r = match vr.law.evaluate(t, &law_ivl, vr.law_orientation) {
+            let r = match probe.law_values(t) {
                 Ok(values) => values.first().copied().unwrap_or(0.0),
                 // a station past the law's ends where its continuation gives no usable
                 // radius (#2706): the trace does not run there, so it sets no reach

@@ -241,7 +241,7 @@ pub fn ball_law(k: &Kernel, solver: &mut SolverObject, pnt: &TsectPnt) -> Result
     if let SolverObject::VariableRadius(vr) = solver {
         // SmVariableRadiusFS::GetBallLaw
         let t = pnt.user_doubles.first().copied().unwrap_or(0.0);
-        law.r = vr.law.evaluate(t, &vr.law_interval, vr.law_orientation)?;
+        law.r = vr.law_values(t)?;
         let c = vr.curve_based.evaluate_base_curve(k, t, 3)?;
         for (dst, src) in law.c.iter_mut().zip(c) {
             *dst = src;
