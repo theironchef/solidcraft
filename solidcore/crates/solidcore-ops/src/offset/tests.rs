@@ -530,6 +530,124 @@ fn a_cylinder_notched_on_its_rim_shells_alike_at_every_angle_round_its_axis() {
     }
 }
 
+/// A frustum r 25 at z = 0 to r 10 at z = 50 about +Z (stress corpus S0440, #18285) with a
+/// Ø2.4 x 10 notch cut into its top rim, the notch's axis on the rim `at` degrees round from +X,
+/// the frustum's and the notch's seams turned `seam` radians about their axes.
+#[allow(clippy::disallowed_methods)] // the seams' turn and the notch's place, not ops geometry
+fn notched_frustum(at: f64, seam: f64) -> Body {
+    let (s, c) = det::sin_cos(seam);
+    let turned = |x: f64, y: f64, z: f64| {
+        [
+            [c, s, 0.0, 0.0],
+            [-s, c, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [x, y, z, 1.0],
+        ]
+    };
+    let (sa, ca) = det::sin_cos(at.to_radians());
+    let base = crate::make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
+    base.transform(&turned(0.0, 0.0, 0.0)).unwrap();
+    let notch = make_cylinder([0.0; 3], 1.2, 10.0).unwrap();
+    notch
+        .transform(&turned(10.0 * ca, 10.0 * sa, 40.0))
+        .unwrap();
+    crate::boolean::boolean(base, notch, crate::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap()
+}
+
+/// The notched frustum shelled 1 in, open at its top, is the same part wherever the notch is
+/// round the axis (stress corpus S0440, #18285). The notch's floor (z = 40) lies inside the
+/// frustum, which the notch breaks through from z = 46 up; the notch's wall is a band whose
+/// top loop is an arc of the top rim and the dip the frustum's side cuts, 187° of the wall
+/// round from its outward line. Offset 1 in, that dip comes down to z = 39.19, just above the
+/// offset floor (z = 39). Before, three seam events refused it (each a band of angles between
+/// the notch's outward line and a seam, with the frustum's and the notch's seams turned
+/// together; at 80° to 125° and 160° to 270° from SolidCraft's seam at 35.13° it built):
+/// - The notch wall's seam within 40° of the wall's outward line: the seam's end, a vertex of
+///   the dip, comes 0.19 to 1.6 above the offset floor, and the merge of the offset faces left
+///   the floor out (`Unsound`, not a manifold solid), or kept it and left the inner side's
+///   trims open (`FaceTrimsUnavailable`, the issue's "trims of face 4"). Turned clear of the
+///   dip, its end then on the rim's arc, the merge closes the cavity.
+/// - The notch wall's seam 93.4° to 124° from its outward line (on the top rim, past the
+///   dip's end, acos -0.06, and short of its offset's, acos -0.559): the seam's end moves off
+///   the rim onto the offset dip (`LoopGapUncertified`). The dip, round more than half the
+///   wall, kept the seam from turning (its angles were not enclosed).
+/// - The frustum's seam on the notch, its end on the frustum's dip (`LoopGapUncertified`,
+///   `EdgeVanishes`).
+///
+/// The shell is the body less the cavity: the frustum less the notch, less the frustum moved
+/// in by 1 (its side by √1.09 across, from z = 1 up) less the notch grown by 1 (r 2.2, from
+/// z = 39 up), each section where a notch meets the side the overlap of two discs, so
+/// 16250π − [1.44π·6 + ∫ L(25 − 0.3z, 1.2, 10) dz over 46..50] − [inner frustum − (4.84π·(z₀ −
+/// 39) + ∫ L(25 − √1.09 − 0.3z, 2.2, 10) dz over z₀..50)] = 7414.4917825932 at every angle,
+/// z₀ = (25 − √1.09 − 12.2) / 0.3 where the grown notch reaches the moved side.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form oracle and face picks, not ops geometry
+fn a_frustum_notched_on_its_rim_shells_alike_at_every_angle_round_its_axis() {
+    crate::test_corpus::rig_fixes();
+    let across = 1.09_f64.sqrt();
+    let side = |z: f64| 25.0 - 0.3 * z;
+    let inner = |z: f64| side(z) - across;
+    let frustum = PI * 50.0 / 3.0 * (25.0 * 25.0 + 25.0 * 10.0 + 10.0 * 10.0);
+    let notch = PI * 1.44 * 6.0 + integral(46.0, 50.0, |z| discs_overlap(side(z), 1.2, 10.0));
+    let (r1, r50) = (inner(1.0), inner(50.0));
+    let moved = PI * 49.0 / 3.0 * (r1 * r1 + r1 * r50 + r50 * r50);
+    let z0 = (25.0 - across - 12.2) / 0.3;
+    let grown =
+        PI * 4.84 * (z0 - 39.0) + integral(z0, 50.0, |z| discs_overlap(inner(z), 2.2, 10.0));
+    let want = frustum - notch - (moved - grown);
+    assert!(
+        rel(want, 7_414.491_782_593_225) < 1e-12,
+        "the closed form {want}"
+    );
+    for (seam, at) in [
+        (0.6131, 2.0),
+        (0.6131, 5.0),
+        (0.6131, 10.0),
+        (0.6131, 20.0),
+        (0.6131, 30.0),
+        (0.6131, 35.0),
+        (0.6131, 45.0),
+        (0.6131, 60.0),
+        (0.6131, 80.0),
+        (0.6131, 90.0),
+        (0.6131, 135.0),
+        (0.6131, 180.0),
+        (0.6131, 270.0),
+        (0.6131, 290.0),
+        (0.6131, 355.0),
+        (0.0, 10.0),
+        (0.0, 30.0),
+        (0.0, 110.0),
+        (0.0, 250.0),
+        (0.0, 335.0),
+    ] {
+        let body = notched_frustum(at, seam);
+        let o = order(&body);
+        let top = face(&body, &o, |bx| {
+            (bx.min().z - 50.0).abs() < 1e-9 && (bx.max().z - 50.0).abs() < 1e-9
+        });
+        shell(&body, &o, &[top], -1.0)
+            .unwrap_or_else(|e| panic!("seam {seam}, notch at {at}: {e:?}"));
+        let report = body.check(crate::CheckLevel::All).unwrap();
+        assert!(
+            report.is_valid(),
+            "seam {seam}, notch at {at}: {}",
+            report.text
+        );
+        assert!(
+            body.is_manifold_solid().unwrap(),
+            "seam {seam}, notch at {at}"
+        );
+        let got = volume(&body);
+        assert!(
+            rel(got, want) < 1e-9,
+            "seam {seam}, notch at {at}: {got:.13} want {want:.13}"
+        );
+    }
+}
+
 /// A frustum on the z axis, r 10 at z = 0 to r 4 at z = 20 (its side falls 0.3 per mm), with
 /// everything at y > 6.8 cut away from below up to z = 10: a slot whose wall, the plane
 /// y = 6.8, runs along the frustum's side. The slot's ceiling, z = 10, is a lens of two edges
@@ -6242,5 +6360,64 @@ fn cube_with_fillet_punctured_by_chamfered_hole_shells_closed_and_open() {
             (diff - expected_bottom_slab).abs() < 1e-2,
             "y={y}: removed bottom slab volume {diff} vs expected {expected_bottom_slab}"
         );
+    }
+}
+
+/// solidcore#3495: a loft from a circle r 50 on z = 0 to a 100 x 25 rectangle centred on
+/// z = 100, as SolidCraft lofts it (the record of its body: six ruled walls, each a quadratic
+/// arc's span ruled to a straight piece, the long sides split at x = 0, the rulings from the
+/// rectangle's corners to the circle at atan(1/4) off the x axis), shelled 2 inward, open at
+/// both ends. The walls either side of a corner's ruling are tangent at the circle and cross
+/// along the rest of it, so at the floor their offsets meet the floor's plane at a shallow
+/// angle (each cut found to the tolerance lies 3.2e-4 along it from where the three surfaces
+/// meet): the floor's and the walls' loops gained four slivers there, and the full check
+/// refused their curves as cusps (the solidcore#3495 refusal).
+///
+/// The shell is a valid solid with the input's faces and their offsets: 6 + 6 walls and the
+/// rims at z = 0 and z = 100, 14 faces; 18 + 18 edges (6 top, 6 bottom, 6 rulings, outside
+/// and in) and 12 + 12 vertices. Its inner walls lie 2 inside the outer ones along their
+/// normals: on the plane x = 0, square to the ruling from (0, 50, 0) to (0, 12.5, 100), and
+/// on the short sides' middle rulings, vertical at x = +-50, along the x axis.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
+fn a_circle_to_rectangle_loft_shells_open_at_both_ends() {
+    use solidcore_record::brep::Brep as Record;
+    session::set_thread_fixes(crate::test_corpus::solidcraft_fixes::solidcraft_fix_names())
+        .unwrap();
+    let record: Record = serde_json::from_str(include_str!(
+        "../../tests/data/issue_3495_circle_to_rectangle_loft.record.json"
+    ))
+    .unwrap();
+    let (b, o) = Body::from_record(&record, true).unwrap();
+    let ends = [
+        through(&b, &o, [0.0, 0.0, 0.0]),
+        through(&b, &o, [0.0, 0.0, 100.0]),
+    ];
+    shell(&b, &o, &ends, -2.0).unwrap();
+    let report = b.check(crate::CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{}", report.text);
+    assert_eq!(b.counts().unwrap(), [14, 36, 24]);
+
+    // the ruling on x = 0 runs (0, -37.5, 100) per 100 up; its inward normal is
+    // (0, -100, -37.5) / |(0, 100, 37.5)|
+    let len = det::hypot(100.0, 37.5);
+    let o = order(&b);
+    let mut inside = Vec::new();
+    for z in [5.0, 50.0, 95.0] {
+        let y = 50.0 - 0.375 * z;
+        for sy in [1.0, -1.0] {
+            inside.push([0.0, sy * (y - 2.0 * 100.0 / len), z - 2.0 * 37.5 / len]);
+        }
+        for sx in [1.0, -1.0] {
+            inside.push([sx * 48.0, 0.0, z]);
+        }
+    }
+    let rows = b.face_distances_within(&o, &inside, 1e-3).unwrap();
+    for (j, p) in inside.iter().enumerate() {
+        let d = rows
+            .iter()
+            .filter_map(|row| row.get(j).copied().flatten())
+            .fold(f64::INFINITY, f64::min);
+        assert!(d < 1e-6, "{p:?} at {d} from the shell's faces");
     }
 }
