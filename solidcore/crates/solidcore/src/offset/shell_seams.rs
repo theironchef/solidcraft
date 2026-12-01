@@ -715,6 +715,7 @@ fn covered_in_pieces(
     let mut out = Vec::new();
     let mut pieces = vec![(curve.natural_interval(), 0)];
     while let Some((interval, depth)) = pieces.pop() {
+        k.check_cancelled(OP)?;
         let Some(points) = curve.piece_hull_points(&interval) else {
             return Ok(Err(Leave::LoopNotEnclosed));
         };
