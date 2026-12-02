@@ -687,10 +687,15 @@ sliver body. A hole of radius
 0.145 in a 2 mm extrusion of a closed spline that leans 7° at its seam, the hole's wall passing
 1e-5 to 1.8e-5 from the seam, meets the spline wall in a line 7.8e-5 to 1.4e-4 from the seam; the
 hole's rims cross the seam at the same 7°, so each crossing is known 7.9e-5 along its rim and took
-the line's end, and the B-spline side proves no reach for the line, so the seam stands for it only
-within 2e-5. The line now keeps its own two vertices, and the short pieces of rim and outline
-between them and the seam vertices, within the wall's thickness of each other, are one edge each
-(`solidcore-ops` `boolean.rs`,
+the line's end. Kept apart within the band alone, the line and the seam left a strip of the spline
+wall between them that the merge could not close (the loop open across the cut, with the hole's
+tool running on above the top face). The seam itself lies within the band of both tolerances of
+the hole's wall, and the two walls are proved to cross at about 7° along the line by their normal
+cones (the spline wall's an extrusion, or its net linear along the extrusion): a proved strip
+("Seams and poles"). Its ends are declared contacts, the line's end and its foot on the seam
+(`seam_strip_contacts`, `coincident_strip.rs`), the seam vertex stands for the line's end within
+the strip's width, and the line and the seam piece are one edge (`solidcore-ops` `boolean.rs`,
+`a_hole_run_on_above_the_top_a_hair_inside_an_extruded_splines_seam_is_cut` and
 `a_hole_whose_wall_passes_a_hair_from_an_extruded_splines_seam_leaves_one_valid_body`).
 
 **One edge or two.** The same holds one dimension up. An intersection curve that runs between two
@@ -775,12 +780,26 @@ only where that is proved, each distance less the rounding of the difference it 
 `surface/normal_cone.rs`): the curve is cut into pieces, each inside a ball (its hull); for a
 ball, the normals of a plane, cylinder, cone, sphere or ring torus at its points inside lie in a
 cone given in closed form (a sphere's within `asin(ρ / |m - c|)` of the direction from its centre
-`c` to the ball's centre `m`, `ρ` the ball's radius), and θ is at least the angle between the two
+`c` to the ball's centre `m`, `ρ` the ball's radius), and so do those of an extrusion, read from
+its generator: the normal at `G(u) + t d` is `G'(u) × d`, so the generator's pieces whose
+hull comes within `ρ` of `m` across `d` are read by their tangent cones (the cone of their Bézier
+control points' differences, `Curve::tangent_cone`), halved while wide, and turned a quarter turn
+about `d` (#19680). θ is at least the angle between the two
 cones' axes less both half angles. The balls are widened by the reach they prove until that reach
 lies inside them. Where no angle is proved (the surfaces tangent or nearly so somewhere along the
 curve, a surface of another kind, a curve without a hull) the curve may lie anywhere across itself
 within the band of both tolerances, as at a boundary edge. That band is also the most a proved
-reach counts: the seam edge that then stands for the curve has to hold it within both tolerances.
+reach counts: the seam edge that then stands for the curve has to hold it within both tolerances,
+but for a proved strip. Where the seam itself lies within the band of both tolerances of the
+curve's other surface (all of the seam piece, enclosed by its tube against a plane, cylinder or
+sphere in closed form), and the two surfaces are proved to cross along the curve by their cones,
+a point of the seam's face within that band of the other surface lies within the band over sin θ
+of the curve, and the gap between the surfaces grows with the distance across it: the strip
+between the curve and the seam lies within the band of both surfaces, and the seam, an edge
+within that band of both, is the curve's edge. So the seam stands for the curve within the
+strip's width, the reach at the band (`seam_strip_width`, `point_strip_width`,
+`surface/normal_cone.rs`), in the edge proof and at the seam's vertices alike ("What a vertex
+stands for"); no other seam widens past the band (#19680).
 A classification reads the reach of its two surfaces (`SetIntersectData`) the first time it meets
 a seam or a pole (`source_reach_in`); the face intersection sets it for its curves
 (`intersection_curve_reach`, `topology/face/p3.rs`).

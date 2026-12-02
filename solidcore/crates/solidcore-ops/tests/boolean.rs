@@ -7139,3 +7139,101 @@ fn countersinks_far_from_the_origin_bisect_as_few_trims_for_each_later_hole() {
     assert_eq!(plate.solid_count().unwrap(), 1);
     assert_eq!(plate.check(CheckLevel::All).unwrap().failures, 0);
 }
+
+/// #19680, as the hole command drills it (`a_hole_a_hair_inside_a_spline_extrusions_edge_is_cut`
+/// in SolidCraft's hole tests): the same outline and hole, the hole's wall `w` = 4e-5 down to 0
+/// inside the outline's seam point (2, 0), its tool running on 0.1 above the top face. At
+/// w = 1e-5 its wall meets the spline wall in a line L1 7.8e-5 from the seam, and the whole
+/// seam line lies within the band of both tolerances (2e-5) of the hole's wall: the strip of
+/// spline wall between L1 and the seam lies within that band of the hole's wall, the two
+/// walls proved to cross at about 7° along L1 by their normal cones (the extrusion's from its
+/// generator's tangent cones). The seam and L1 bound that proved strip, so the seam stands
+/// for L1 within the strip's width (docs/booleans.md, "Seams and poles").
+///
+/// Closed form as in
+/// `a_hole_whose_wall_passes_a_hair_from_an_extruded_splines_seam_leaves_one_valid_body`
+/// (Green's theorem over the outline's cubic pieces and the lens): V = 2 A - (π r² - lens),
+/// the hole 1 mm deep (the tool's run-on above the top takes nothing), within the wall
+/// left between L1 and the seam (w times L1's distance from the seam over the 1 mm height)
+/// and the integration's own 1e-9.
+#[test]
+#[allow(clippy::disallowed_methods)] // the test's own construction and closed form
+fn a_hole_run_on_above_the_top_a_hair_inside_an_extruded_splines_seam_is_cut() {
+    all_fixes();
+    let (pieces, outline) = issue_19680_outline();
+    let area = bezier_loop_area(&pieces);
+    let r = 0.145;
+    let mut last = f64::NEG_INFINITY;
+    for w in [4e-5, 3e-5, 2e-5, 1e-5, 0.0] {
+        let c = [2.0 - w - r, 0.0];
+        let last_piece = pieces.last().unwrap();
+        let roots = bezier_circle_crossings(last_piece, c, r);
+        assert_eq!(roots.len(), 2, "{w}: {roots:?}");
+        let (t1, t2) = (roots[0], roots[1]);
+        let angle = |t: f64| {
+            let (p, _) = bezier_at(last_piece, t);
+            det::atan2(p[1] - c[1], p[0] - c[0])
+        };
+        let (phi1, phi2) = (angle(t1), angle(t2));
+        let along_curve = bezier_green(last_piece, t1, t2);
+        let along_arc = 0.5
+            * (r * r * (phi1 - phi2)
+                + r * (c[0] * (det::sin(phi1) - det::sin(phi2))
+                    - c[1] * (det::cos(phi1) - det::cos(phi2))));
+        let lens = (along_curve + along_arc).abs();
+        let want = 2.0 * area - (PI * r * r - lens);
+        let part = extrude(
+            std::slice::from_ref(&outline),
+            [0.0, 0.0, 1.0],
+            2.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap();
+        // the hole command's tool: its circle (seam at 0.613 rad) extruded from the hole's
+        // depth to 0.1 above the top
+        let (s, co) = det::sin_cos(0.613);
+        let circle = Curve::Arc {
+            center: [c[0], 0.0, 1.0],
+            axis: [0.0, 0.0, 1.0],
+            reference: [co, s, 0.0],
+            radius: r,
+            start: 0.0,
+            end: TAU,
+        };
+        let hole = extrude(
+            &[circle],
+            [0.0, 0.0, 1.0],
+            1.1,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap();
+        // as the design keeps them: each body read back from its record (the spline wall a
+        // B-spline net, linear along the extrusion)
+        let stored = |b: Body| {
+            Body::from_record(&b.to_record().unwrap().0, true)
+                .unwrap()
+                .0
+        };
+        let (part, hole) = (stored(part), stored(hole));
+        let cut = boolean(part, hole, BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("{w}: {e}"))
+            .unwrap();
+        let report = cut.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{w}: {}", report.text);
+        assert_eq!(cut.solid_count().unwrap(), 1, "{w}");
+        let (l1, _) = bezier_at(last_piece, t2);
+        let wall = w * det::hypot(2.0 - l1[0], l1[1]) + 1e-9;
+        let v = cut.volume(1e-11).unwrap();
+        assert!(
+            (v - want).abs() <= wall,
+            "{w}: volume {v}, closed form {want}, wall {wall}"
+        );
+        // moved out, more of the bore lies past the outline: the body keeps more
+        assert!(v > last || last.is_infinite(), "{w}: {v} after {last}");
+        last = v;
+    }
+}

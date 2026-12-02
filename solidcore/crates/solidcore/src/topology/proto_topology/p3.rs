@@ -3572,6 +3572,14 @@ fn seam_point_off_curve_end<O: ClassObject>(
     if off.is_nan() || off - rounding <= across {
         return Ok(None);
     }
+    // (#19680) a seam point bounding a proved strip with the curve stands for its end
+    // within the strip's width (`point_strip_width`), as "One edge or two" takes the seam
+    let width = strip_width_at(k, geometry, face, faces, curve, (t, toward), at, own + zone)?;
+    if let Some(width) = width {
+        if off - rounding <= width {
+            return Ok(None);
+        }
+    }
     if bounds_material {
         let size = at.max_dimension().max(on_curve.max_dimension());
         if within_coincidence_tol(k, at.distance(on_curve), own, zone, size) {
@@ -3598,6 +3606,54 @@ fn seam_point_off_curve_end<O: ClassObject>(
         return Ok(None);
     }
     Ok(Some((off, across)))
+}
+
+/// Not upstream (#19680): the width of the proved strip between the curve `curve`, read
+/// over the parameters between `ends`, and the point `at` on a seam of `face`, the curve
+/// lying in `face` and in the other of `faces` (its crossing face): the point within
+/// `band` of the crossing face's surface and the two surfaces proved to cross along the
+/// curve (`point_strip_width`, `surface/normal_cone.rs`). `None` where there is no such
+/// face, a surface is missing, or nothing is proved.
+///
+/// # Errors
+///
+/// The kernel's cancellation.
+#[allow(clippy::too_many_arguments)] // the seam's face, the curve's, the curve, the point, the band
+fn strip_width_at<O: ClassObject>(
+    k: &Kernel,
+    geometry: &impl ProtoBrep<O>,
+    face: O,
+    faces: [Option<O>; 2],
+    curve: &Curve,
+    ends: (f64, f64),
+    at: Point3,
+    band: f64,
+) -> Result<Option<f64>> {
+    let surface_of = |f: O| match geometry.topology_entity(f) {
+        Some((b, EntityRef::Face(id))) => crate::topology::face::p2::surface(b, id),
+        _ => Ok(None),
+    };
+    let Some(other) = faces.into_iter().flatten().find(|f| *f != face) else {
+        return Ok(None);
+    };
+    let (Some(own), Some(crossing)) = (surface_of(face)?, surface_of(other)?) else {
+        return Ok(None);
+    };
+    let (a, b) = (ends.0.min(ends.1), ends.0.max(ends.1));
+    if !(a.is_finite() && b.is_finite() && a < b) {
+        return Ok(None);
+    }
+    let interval = Extent1d::from_min_max(a, b);
+    crate::surface::normal_cone::point_strip_width(
+        k,
+        curve,
+        &interval,
+        own,
+        crossing,
+        [at, at],
+        0.0,
+        band,
+    )
 }
 
 /// Not upstream: the uncertainty region of a point at `position`, known to `tolerance`,
