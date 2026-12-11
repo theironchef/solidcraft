@@ -551,3 +551,34 @@ fn a_chamfer_of_setbacks_is_a_record_kind_refused_when_read() {
         "setbacks by a distance and an angle"
     );
 }
+
+// C30647 TEMP: the band rows, printed (not a check)
+#[test]
+fn c30647_band_rows_printed() {
+    let limit = 5.0 - 2.0 * APPROX_TOL / std::f64::consts::SQRT_2;
+    for d in [
+        limit + 1e-7,
+        4.999945,
+        4.99995,
+        4.999955,
+        4.99996,
+        4.99997,
+        4.99998,
+    ] {
+        eprintln!("C30647 row d {d}");
+        let (mut k, mut b, r) = chamfered_rounded_cube(d);
+        match r {
+            Ok(()) => {
+                let want = chamfered_rounded_cube_volume(d);
+                let v = volume(&k, &mut b);
+                let check = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+                eprintln!(
+                    "C30647 row d {d}: BUILT faces {} valid {} volume {v} want {want}",
+                    b.face_list().len(),
+                    check.is_valid()
+                );
+            }
+            Err(e) => eprintln!("C30647 row d {d}: REFUSED {e}"),
+        }
+    }
+}

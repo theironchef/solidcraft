@@ -1110,7 +1110,36 @@ impl FilletSession<'_> {
         // gets it (stitched and oriented, every blend evaluated as its definition)
         let status = match self.executive.rail_retry.take() {
             Some(held) => {
+                // C30647 TEMP: what the gate sees
+                eprintln!(
+                    "C30647 gate: status {:?} split {:?}",
+                    status.as_ref().err().map(|e| e.to_string()),
+                    split.as_ref().err().map(|e| e.to_string())
+                );
+                if status.is_ok() && split.is_ok() {
+                    if let Ok(mut copy) = self.objects.target.clone_standing_for_self() {
+                        let st = crate::topology::brep::p5::stitch_and_orient(
+                            k,
+                            &mut copy,
+                            &crate::topology::brep::p5::StitchAndOrientOptions::default(),
+                        );
+                        eprintln!(
+                            "C30647 gate: stitch {:?}",
+                            st.as_ref().err().map(|e| e.to_string())
+                        );
+                        let lines = NetScope::within_mut(k, 0.0, |k| {
+                            crate::topology::brep::validation::check_brep(
+                                k,
+                                &mut copy,
+                                crate::topology::brep::validation::CheckLevel::Level2,
+                            )
+                        })
+                        .map(|c| c.lines().to_vec());
+                        eprintln!("C30647 gate: check {lines:?}");
+                    }
+                }
                 let valid = status.is_ok() && split.is_ok() && self.stitched_copy_is_valid(k);
+                eprintln!("C30647 gate: valid {valid}");
                 if valid {
                     status
                 } else {

@@ -291,6 +291,12 @@ impl Reporter<'_> {
         val: f64,
     ) -> Result<bool> {
         let s = self.class_string;
+        // C30647 TEMP: every surface Test 8, passed or not, with its limit and measure
+        if test == 8 {
+            eprintln!(
+                "C30647 surf test 8: class {class} passed {passed} limit {tol:e} value {val:e}"
+            );
+        }
         self.report_as(class, class, s, test, test_level, passed, tol, val)
     }
 }
