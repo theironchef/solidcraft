@@ -1,10 +1,10 @@
 [
  {
-  "cache": "core",
+  "cache": "coreinc",
   "save": true,
-  "incremental": false,
+  "incremental": true,
   "target": "solidcore/target",
-  "name": "warm-core",
+  "name": "warm-core-inc",
   "ref": "820addfabbaa7400f8c7926f6f6b0342fae53efe",
   "merge": "",
   "group": "cached-820addfabbaa7400f8c7926f6f6b0342fae53efe",
