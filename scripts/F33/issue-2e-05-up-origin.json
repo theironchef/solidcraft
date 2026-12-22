@@ -1,0 +1,95 @@
+{
+ "commands": [
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 40000.0,
+    "height": 8000.0,
+    "base": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "operation": "new",
+    "name": "A",
+    "body_name": "A"
+   }
+  },
+  {
+   "command": "solid.cone",
+   "params": {
+    "radius": 20000.0,
+    "top_radius": 14600.0,
+    "height": 24000.0,
+    "base": [
+     0.0,
+     0.0,
+     8000.0
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "operation": "join",
+    "name": "B",
+    "targets": [
+     "A"
+    ]
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "edges": [
+     [
+      12000.0,
+      16000.0,
+      8000.0
+     ]
+    ],
+    "radius": 4000.0,
+    "body": "A"
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "edges": [
+     [
+      8760.0,
+      11680.0,
+      32000.0
+     ]
+    ],
+    "radius": 3000.0,
+    "body": "A"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "direction": [
+     0,
+     0,
+     1.0
+    ],
+    "diameter": 24399.99996,
+    "targets": [
+     "A"
+    ],
+    "type": "simple"
+   }
+  }
+ ]
+}

@@ -1,0 +1,4490 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 420,
+    "width": 420,
+    "height": 10,
+    "corner": [
+     100000.0,
+     -200000.0,
+     50000.0
+    ],
+    "operation": "new",
+    "name": "A",
+    "body_name": "A"
+   }
+  },
+  {
+   "command": "sketch.create",
+   "params": {
+    "plane": {
+     "face": [
+      100210.0,
+      -199790.0,
+      50010.0
+     ]
+    },
+    "name": "P"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199980.0
+    ],
+    "id": "h0_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199960.0
+    ],
+    "id": "h0_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199940.0
+    ],
+    "id": "h0_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199920.0
+    ],
+    "id": "h0_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199900.0
+    ],
+    "id": "h0_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199880.0
+    ],
+    "id": "h0_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199860.0
+    ],
+    "id": "h0_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199840.0
+    ],
+    "id": "h0_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199820.0
+    ],
+    "id": "h0_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199800.0
+    ],
+    "id": "h0_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199780.0
+    ],
+    "id": "h0_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199760.0
+    ],
+    "id": "h0_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199740.0
+    ],
+    "id": "h0_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199720.0
+    ],
+    "id": "h0_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199700.0
+    ],
+    "id": "h0_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199680.0
+    ],
+    "id": "h0_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199660.0
+    ],
+    "id": "h0_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199640.0
+    ],
+    "id": "h0_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199620.0
+    ],
+    "id": "h0_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100020.0,
+     -199600.0
+    ],
+    "id": "h0_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199980.0
+    ],
+    "id": "h1_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199960.0
+    ],
+    "id": "h1_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199940.0
+    ],
+    "id": "h1_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199920.0
+    ],
+    "id": "h1_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199900.0
+    ],
+    "id": "h1_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199880.0
+    ],
+    "id": "h1_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199860.0
+    ],
+    "id": "h1_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199840.0
+    ],
+    "id": "h1_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199820.0
+    ],
+    "id": "h1_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199800.0
+    ],
+    "id": "h1_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199780.0
+    ],
+    "id": "h1_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199760.0
+    ],
+    "id": "h1_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199740.0
+    ],
+    "id": "h1_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199720.0
+    ],
+    "id": "h1_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199700.0
+    ],
+    "id": "h1_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199680.0
+    ],
+    "id": "h1_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199660.0
+    ],
+    "id": "h1_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199640.0
+    ],
+    "id": "h1_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199620.0
+    ],
+    "id": "h1_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100040.0,
+     -199600.0
+    ],
+    "id": "h1_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199980.0
+    ],
+    "id": "h2_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199960.0
+    ],
+    "id": "h2_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199940.0
+    ],
+    "id": "h2_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199920.0
+    ],
+    "id": "h2_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199900.0
+    ],
+    "id": "h2_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199880.0
+    ],
+    "id": "h2_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199860.0
+    ],
+    "id": "h2_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199840.0
+    ],
+    "id": "h2_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199820.0
+    ],
+    "id": "h2_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199800.0
+    ],
+    "id": "h2_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199780.0
+    ],
+    "id": "h2_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199760.0
+    ],
+    "id": "h2_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199740.0
+    ],
+    "id": "h2_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199720.0
+    ],
+    "id": "h2_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199700.0
+    ],
+    "id": "h2_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199680.0
+    ],
+    "id": "h2_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199660.0
+    ],
+    "id": "h2_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199640.0
+    ],
+    "id": "h2_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199620.0
+    ],
+    "id": "h2_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100060.0,
+     -199600.0
+    ],
+    "id": "h2_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199980.0
+    ],
+    "id": "h3_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199960.0
+    ],
+    "id": "h3_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199940.0
+    ],
+    "id": "h3_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199920.0
+    ],
+    "id": "h3_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199900.0
+    ],
+    "id": "h3_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199880.0
+    ],
+    "id": "h3_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199860.0
+    ],
+    "id": "h3_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199840.0
+    ],
+    "id": "h3_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199820.0
+    ],
+    "id": "h3_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199800.0
+    ],
+    "id": "h3_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199780.0
+    ],
+    "id": "h3_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199760.0
+    ],
+    "id": "h3_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199740.0
+    ],
+    "id": "h3_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199720.0
+    ],
+    "id": "h3_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199700.0
+    ],
+    "id": "h3_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199680.0
+    ],
+    "id": "h3_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199660.0
+    ],
+    "id": "h3_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199640.0
+    ],
+    "id": "h3_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199620.0
+    ],
+    "id": "h3_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100080.0,
+     -199600.0
+    ],
+    "id": "h3_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199980.0
+    ],
+    "id": "h4_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199960.0
+    ],
+    "id": "h4_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199940.0
+    ],
+    "id": "h4_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199920.0
+    ],
+    "id": "h4_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199900.0
+    ],
+    "id": "h4_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199880.0
+    ],
+    "id": "h4_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199860.0
+    ],
+    "id": "h4_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199840.0
+    ],
+    "id": "h4_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199820.0
+    ],
+    "id": "h4_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199800.0
+    ],
+    "id": "h4_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199780.0
+    ],
+    "id": "h4_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199760.0
+    ],
+    "id": "h4_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199740.0
+    ],
+    "id": "h4_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199720.0
+    ],
+    "id": "h4_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199700.0
+    ],
+    "id": "h4_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199680.0
+    ],
+    "id": "h4_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199660.0
+    ],
+    "id": "h4_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199640.0
+    ],
+    "id": "h4_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199620.0
+    ],
+    "id": "h4_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100100.0,
+     -199600.0
+    ],
+    "id": "h4_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199980.0
+    ],
+    "id": "h5_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199960.0
+    ],
+    "id": "h5_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199940.0
+    ],
+    "id": "h5_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199920.0
+    ],
+    "id": "h5_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199900.0
+    ],
+    "id": "h5_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199880.0
+    ],
+    "id": "h5_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199860.0
+    ],
+    "id": "h5_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199840.0
+    ],
+    "id": "h5_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199820.0
+    ],
+    "id": "h5_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199800.0
+    ],
+    "id": "h5_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199780.0
+    ],
+    "id": "h5_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199760.0
+    ],
+    "id": "h5_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199740.0
+    ],
+    "id": "h5_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199720.0
+    ],
+    "id": "h5_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199700.0
+    ],
+    "id": "h5_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199680.0
+    ],
+    "id": "h5_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199660.0
+    ],
+    "id": "h5_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199640.0
+    ],
+    "id": "h5_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199620.0
+    ],
+    "id": "h5_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100120.0,
+     -199600.0
+    ],
+    "id": "h5_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199980.0
+    ],
+    "id": "h6_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199960.0
+    ],
+    "id": "h6_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199940.0
+    ],
+    "id": "h6_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199920.0
+    ],
+    "id": "h6_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199900.0
+    ],
+    "id": "h6_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199880.0
+    ],
+    "id": "h6_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199860.0
+    ],
+    "id": "h6_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199840.0
+    ],
+    "id": "h6_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199820.0
+    ],
+    "id": "h6_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199800.0
+    ],
+    "id": "h6_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199780.0
+    ],
+    "id": "h6_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199760.0
+    ],
+    "id": "h6_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199740.0
+    ],
+    "id": "h6_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199720.0
+    ],
+    "id": "h6_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199700.0
+    ],
+    "id": "h6_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199680.0
+    ],
+    "id": "h6_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199660.0
+    ],
+    "id": "h6_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199640.0
+    ],
+    "id": "h6_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199620.0
+    ],
+    "id": "h6_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100140.0,
+     -199600.0
+    ],
+    "id": "h6_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199980.0
+    ],
+    "id": "h7_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199960.0
+    ],
+    "id": "h7_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199940.0
+    ],
+    "id": "h7_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199920.0
+    ],
+    "id": "h7_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199900.0
+    ],
+    "id": "h7_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199880.0
+    ],
+    "id": "h7_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199860.0
+    ],
+    "id": "h7_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199840.0
+    ],
+    "id": "h7_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199820.0
+    ],
+    "id": "h7_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199800.0
+    ],
+    "id": "h7_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199780.0
+    ],
+    "id": "h7_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199760.0
+    ],
+    "id": "h7_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199740.0
+    ],
+    "id": "h7_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199720.0
+    ],
+    "id": "h7_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199700.0
+    ],
+    "id": "h7_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199680.0
+    ],
+    "id": "h7_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199660.0
+    ],
+    "id": "h7_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199640.0
+    ],
+    "id": "h7_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199620.0
+    ],
+    "id": "h7_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100160.0,
+     -199600.0
+    ],
+    "id": "h7_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199980.0
+    ],
+    "id": "h8_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199960.0
+    ],
+    "id": "h8_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199940.0
+    ],
+    "id": "h8_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199920.0
+    ],
+    "id": "h8_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199900.0
+    ],
+    "id": "h8_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199880.0
+    ],
+    "id": "h8_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199860.0
+    ],
+    "id": "h8_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199840.0
+    ],
+    "id": "h8_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199820.0
+    ],
+    "id": "h8_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199800.0
+    ],
+    "id": "h8_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199780.0
+    ],
+    "id": "h8_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199760.0
+    ],
+    "id": "h8_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199740.0
+    ],
+    "id": "h8_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199720.0
+    ],
+    "id": "h8_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199700.0
+    ],
+    "id": "h8_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199680.0
+    ],
+    "id": "h8_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199660.0
+    ],
+    "id": "h8_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199640.0
+    ],
+    "id": "h8_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199620.0
+    ],
+    "id": "h8_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100180.0,
+     -199600.0
+    ],
+    "id": "h8_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199980.0
+    ],
+    "id": "h9_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199960.0
+    ],
+    "id": "h9_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199940.0
+    ],
+    "id": "h9_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199920.0
+    ],
+    "id": "h9_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199900.0
+    ],
+    "id": "h9_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199880.0
+    ],
+    "id": "h9_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199860.0
+    ],
+    "id": "h9_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199840.0
+    ],
+    "id": "h9_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199820.0
+    ],
+    "id": "h9_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199800.0
+    ],
+    "id": "h9_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199780.0
+    ],
+    "id": "h9_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199760.0
+    ],
+    "id": "h9_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199740.0
+    ],
+    "id": "h9_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199720.0
+    ],
+    "id": "h9_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199700.0
+    ],
+    "id": "h9_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199680.0
+    ],
+    "id": "h9_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199660.0
+    ],
+    "id": "h9_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199640.0
+    ],
+    "id": "h9_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199620.0
+    ],
+    "id": "h9_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100200.0,
+     -199600.0
+    ],
+    "id": "h9_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199980.0
+    ],
+    "id": "h10_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199960.0
+    ],
+    "id": "h10_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199940.0
+    ],
+    "id": "h10_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199920.0
+    ],
+    "id": "h10_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199900.0
+    ],
+    "id": "h10_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199880.0
+    ],
+    "id": "h10_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199860.0
+    ],
+    "id": "h10_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199840.0
+    ],
+    "id": "h10_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199820.0
+    ],
+    "id": "h10_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199800.0
+    ],
+    "id": "h10_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199780.0
+    ],
+    "id": "h10_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199760.0
+    ],
+    "id": "h10_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199740.0
+    ],
+    "id": "h10_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199720.0
+    ],
+    "id": "h10_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199700.0
+    ],
+    "id": "h10_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199680.0
+    ],
+    "id": "h10_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199660.0
+    ],
+    "id": "h10_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199640.0
+    ],
+    "id": "h10_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199620.0
+    ],
+    "id": "h10_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100220.0,
+     -199600.0
+    ],
+    "id": "h10_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199980.0
+    ],
+    "id": "h11_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199960.0
+    ],
+    "id": "h11_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199940.0
+    ],
+    "id": "h11_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199920.0
+    ],
+    "id": "h11_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199900.0
+    ],
+    "id": "h11_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199880.0
+    ],
+    "id": "h11_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199860.0
+    ],
+    "id": "h11_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199840.0
+    ],
+    "id": "h11_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199820.0
+    ],
+    "id": "h11_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199800.0
+    ],
+    "id": "h11_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199780.0
+    ],
+    "id": "h11_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199760.0
+    ],
+    "id": "h11_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199740.0
+    ],
+    "id": "h11_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199720.0
+    ],
+    "id": "h11_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199700.0
+    ],
+    "id": "h11_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199680.0
+    ],
+    "id": "h11_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199660.0
+    ],
+    "id": "h11_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199640.0
+    ],
+    "id": "h11_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199620.0
+    ],
+    "id": "h11_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100240.0,
+     -199600.0
+    ],
+    "id": "h11_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199980.0
+    ],
+    "id": "h12_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199960.0
+    ],
+    "id": "h12_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199940.0
+    ],
+    "id": "h12_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199920.0
+    ],
+    "id": "h12_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199900.0
+    ],
+    "id": "h12_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199880.0
+    ],
+    "id": "h12_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199860.0
+    ],
+    "id": "h12_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199840.0
+    ],
+    "id": "h12_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199820.0
+    ],
+    "id": "h12_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199800.0
+    ],
+    "id": "h12_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199780.0
+    ],
+    "id": "h12_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199760.0
+    ],
+    "id": "h12_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199740.0
+    ],
+    "id": "h12_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199720.0
+    ],
+    "id": "h12_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199700.0
+    ],
+    "id": "h12_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199680.0
+    ],
+    "id": "h12_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199660.0
+    ],
+    "id": "h12_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199640.0
+    ],
+    "id": "h12_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199620.0
+    ],
+    "id": "h12_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100260.0,
+     -199600.0
+    ],
+    "id": "h12_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199980.0
+    ],
+    "id": "h13_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199960.0
+    ],
+    "id": "h13_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199940.0
+    ],
+    "id": "h13_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199920.0
+    ],
+    "id": "h13_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199900.0
+    ],
+    "id": "h13_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199880.0
+    ],
+    "id": "h13_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199860.0
+    ],
+    "id": "h13_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199840.0
+    ],
+    "id": "h13_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199820.0
+    ],
+    "id": "h13_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199800.0
+    ],
+    "id": "h13_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199780.0
+    ],
+    "id": "h13_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199760.0
+    ],
+    "id": "h13_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199740.0
+    ],
+    "id": "h13_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199720.0
+    ],
+    "id": "h13_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199700.0
+    ],
+    "id": "h13_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199680.0
+    ],
+    "id": "h13_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199660.0
+    ],
+    "id": "h13_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199640.0
+    ],
+    "id": "h13_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199620.0
+    ],
+    "id": "h13_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100280.0,
+     -199600.0
+    ],
+    "id": "h13_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199980.0
+    ],
+    "id": "h14_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199960.0
+    ],
+    "id": "h14_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199940.0
+    ],
+    "id": "h14_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199920.0
+    ],
+    "id": "h14_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199900.0
+    ],
+    "id": "h14_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199880.0
+    ],
+    "id": "h14_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199860.0
+    ],
+    "id": "h14_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199840.0
+    ],
+    "id": "h14_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199820.0
+    ],
+    "id": "h14_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199800.0
+    ],
+    "id": "h14_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199780.0
+    ],
+    "id": "h14_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199760.0
+    ],
+    "id": "h14_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199740.0
+    ],
+    "id": "h14_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199720.0
+    ],
+    "id": "h14_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199700.0
+    ],
+    "id": "h14_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199680.0
+    ],
+    "id": "h14_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199660.0
+    ],
+    "id": "h14_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199640.0
+    ],
+    "id": "h14_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199620.0
+    ],
+    "id": "h14_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100300.0,
+     -199600.0
+    ],
+    "id": "h14_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199980.0
+    ],
+    "id": "h15_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199960.0
+    ],
+    "id": "h15_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199940.0
+    ],
+    "id": "h15_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199920.0
+    ],
+    "id": "h15_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199900.0
+    ],
+    "id": "h15_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199880.0
+    ],
+    "id": "h15_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199860.0
+    ],
+    "id": "h15_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199840.0
+    ],
+    "id": "h15_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199820.0
+    ],
+    "id": "h15_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199800.0
+    ],
+    "id": "h15_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199780.0
+    ],
+    "id": "h15_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199760.0
+    ],
+    "id": "h15_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199740.0
+    ],
+    "id": "h15_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199720.0
+    ],
+    "id": "h15_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199700.0
+    ],
+    "id": "h15_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199680.0
+    ],
+    "id": "h15_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199660.0
+    ],
+    "id": "h15_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199640.0
+    ],
+    "id": "h15_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199620.0
+    ],
+    "id": "h15_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100320.0,
+     -199600.0
+    ],
+    "id": "h15_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199980.0
+    ],
+    "id": "h16_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199960.0
+    ],
+    "id": "h16_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199940.0
+    ],
+    "id": "h16_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199920.0
+    ],
+    "id": "h16_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199900.0
+    ],
+    "id": "h16_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199880.0
+    ],
+    "id": "h16_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199860.0
+    ],
+    "id": "h16_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199840.0
+    ],
+    "id": "h16_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199820.0
+    ],
+    "id": "h16_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199800.0
+    ],
+    "id": "h16_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199780.0
+    ],
+    "id": "h16_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199760.0
+    ],
+    "id": "h16_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199740.0
+    ],
+    "id": "h16_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199720.0
+    ],
+    "id": "h16_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199700.0
+    ],
+    "id": "h16_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199680.0
+    ],
+    "id": "h16_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199660.0
+    ],
+    "id": "h16_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199640.0
+    ],
+    "id": "h16_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199620.0
+    ],
+    "id": "h16_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100340.0,
+     -199600.0
+    ],
+    "id": "h16_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199980.0
+    ],
+    "id": "h17_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199960.0
+    ],
+    "id": "h17_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199940.0
+    ],
+    "id": "h17_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199920.0
+    ],
+    "id": "h17_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199900.0
+    ],
+    "id": "h17_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199880.0
+    ],
+    "id": "h17_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199860.0
+    ],
+    "id": "h17_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199840.0
+    ],
+    "id": "h17_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199820.0
+    ],
+    "id": "h17_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199800.0
+    ],
+    "id": "h17_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199780.0
+    ],
+    "id": "h17_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199760.0
+    ],
+    "id": "h17_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199740.0
+    ],
+    "id": "h17_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199720.0
+    ],
+    "id": "h17_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199700.0
+    ],
+    "id": "h17_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199680.0
+    ],
+    "id": "h17_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199660.0
+    ],
+    "id": "h17_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199640.0
+    ],
+    "id": "h17_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199620.0
+    ],
+    "id": "h17_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100360.0,
+     -199600.0
+    ],
+    "id": "h17_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199980.0
+    ],
+    "id": "h18_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199960.0
+    ],
+    "id": "h18_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199940.0
+    ],
+    "id": "h18_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199920.0
+    ],
+    "id": "h18_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199900.0
+    ],
+    "id": "h18_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199880.0
+    ],
+    "id": "h18_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199860.0
+    ],
+    "id": "h18_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199840.0
+    ],
+    "id": "h18_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199820.0
+    ],
+    "id": "h18_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199800.0
+    ],
+    "id": "h18_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199780.0
+    ],
+    "id": "h18_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199760.0
+    ],
+    "id": "h18_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199740.0
+    ],
+    "id": "h18_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199720.0
+    ],
+    "id": "h18_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199700.0
+    ],
+    "id": "h18_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199680.0
+    ],
+    "id": "h18_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199660.0
+    ],
+    "id": "h18_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199640.0
+    ],
+    "id": "h18_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199620.0
+    ],
+    "id": "h18_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100380.0,
+     -199600.0
+    ],
+    "id": "h18_19"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199980.0
+    ],
+    "id": "h19_0"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199960.0
+    ],
+    "id": "h19_1"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199940.0
+    ],
+    "id": "h19_2"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199920.0
+    ],
+    "id": "h19_3"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199900.0
+    ],
+    "id": "h19_4"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199880.0
+    ],
+    "id": "h19_5"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199860.0
+    ],
+    "id": "h19_6"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199840.0
+    ],
+    "id": "h19_7"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199820.0
+    ],
+    "id": "h19_8"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199800.0
+    ],
+    "id": "h19_9"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199780.0
+    ],
+    "id": "h19_10"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199760.0
+    ],
+    "id": "h19_11"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199740.0
+    ],
+    "id": "h19_12"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199720.0
+    ],
+    "id": "h19_13"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199700.0
+    ],
+    "id": "h19_14"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199680.0
+    ],
+    "id": "h19_15"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199660.0
+    ],
+    "id": "h19_16"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199640.0
+    ],
+    "id": "h19_17"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199620.0
+    ],
+    "id": "h19_18"
+   }
+  },
+  {
+   "command": "sketch.point",
+   "params": {
+    "point": [
+     100400.0,
+     -199600.0
+    ],
+    "id": "h19_19"
+   }
+  },
+  {
+   "command": "sketch.finish",
+   "params": {}
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "sketch": "P",
+    "points": [
+     "h0_0",
+     "h0_1",
+     "h0_2",
+     "h0_3",
+     "h0_4",
+     "h0_5",
+     "h0_6",
+     "h0_7",
+     "h0_8",
+     "h0_9",
+     "h0_10",
+     "h0_11",
+     "h0_12",
+     "h0_13",
+     "h0_14",
+     "h0_15",
+     "h0_16",
+     "h0_17",
+     "h0_18",
+     "h0_19",
+     "h1_0",
+     "h1_1",
+     "h1_2",
+     "h1_3",
+     "h1_4",
+     "h1_5",
+     "h1_6",
+     "h1_7",
+     "h1_8",
+     "h1_9",
+     "h1_10",
+     "h1_11",
+     "h1_12",
+     "h1_13",
+     "h1_14",
+     "h1_15",
+     "h1_16",
+     "h1_17",
+     "h1_18",
+     "h1_19",
+     "h2_0",
+     "h2_1",
+     "h2_2",
+     "h2_3",
+     "h2_4",
+     "h2_5",
+     "h2_6",
+     "h2_7",
+     "h2_8",
+     "h2_9",
+     "h2_10",
+     "h2_11",
+     "h2_12",
+     "h2_13",
+     "h2_14",
+     "h2_15",
+     "h2_16",
+     "h2_17",
+     "h2_18",
+     "h2_19",
+     "h3_0",
+     "h3_1",
+     "h3_2",
+     "h3_3",
+     "h3_4",
+     "h3_5",
+     "h3_6",
+     "h3_7",
+     "h3_8",
+     "h3_9",
+     "h3_10",
+     "h3_11",
+     "h3_12",
+     "h3_13",
+     "h3_14",
+     "h3_15",
+     "h3_16",
+     "h3_17",
+     "h3_18",
+     "h3_19",
+     "h4_0",
+     "h4_1",
+     "h4_2",
+     "h4_3",
+     "h4_4",
+     "h4_5",
+     "h4_6",
+     "h4_7",
+     "h4_8",
+     "h4_9",
+     "h4_10",
+     "h4_11",
+     "h4_12",
+     "h4_13",
+     "h4_14",
+     "h4_15",
+     "h4_16",
+     "h4_17",
+     "h4_18",
+     "h4_19",
+     "h5_0",
+     "h5_1",
+     "h5_2",
+     "h5_3",
+     "h5_4",
+     "h5_5",
+     "h5_6",
+     "h5_7",
+     "h5_8",
+     "h5_9",
+     "h5_10",
+     "h5_11",
+     "h5_12",
+     "h5_13",
+     "h5_14",
+     "h5_15",
+     "h5_16",
+     "h5_17",
+     "h5_18",
+     "h5_19",
+     "h6_0",
+     "h6_1",
+     "h6_2",
+     "h6_3",
+     "h6_4",
+     "h6_5",
+     "h6_6",
+     "h6_7",
+     "h6_8",
+     "h6_9",
+     "h6_10",
+     "h6_11",
+     "h6_12",
+     "h6_13",
+     "h6_14",
+     "h6_15",
+     "h6_16",
+     "h6_17",
+     "h6_18",
+     "h6_19",
+     "h7_0",
+     "h7_1",
+     "h7_2",
+     "h7_3",
+     "h7_4",
+     "h7_5",
+     "h7_6",
+     "h7_7",
+     "h7_8",
+     "h7_9",
+     "h7_10",
+     "h7_11",
+     "h7_12",
+     "h7_13",
+     "h7_14",
+     "h7_15",
+     "h7_16",
+     "h7_17",
+     "h7_18",
+     "h7_19",
+     "h8_0",
+     "h8_1",
+     "h8_2",
+     "h8_3",
+     "h8_4",
+     "h8_5",
+     "h8_6",
+     "h8_7",
+     "h8_8",
+     "h8_9",
+     "h8_10",
+     "h8_11",
+     "h8_12",
+     "h8_13",
+     "h8_14",
+     "h8_15",
+     "h8_16",
+     "h8_17",
+     "h8_18",
+     "h8_19",
+     "h9_0",
+     "h9_1",
+     "h9_2",
+     "h9_3",
+     "h9_4",
+     "h9_5",
+     "h9_6",
+     "h9_7",
+     "h9_8",
+     "h9_9",
+     "h9_10",
+     "h9_11",
+     "h9_12",
+     "h9_13",
+     "h9_14",
+     "h9_15",
+     "h9_16",
+     "h9_17",
+     "h9_18",
+     "h9_19",
+     "h10_0",
+     "h10_1",
+     "h10_2",
+     "h10_3",
+     "h10_4",
+     "h10_5",
+     "h10_6",
+     "h10_7",
+     "h10_8",
+     "h10_9",
+     "h10_10",
+     "h10_11",
+     "h10_12",
+     "h10_13",
+     "h10_14",
+     "h10_15",
+     "h10_16",
+     "h10_17",
+     "h10_18",
+     "h10_19",
+     "h11_0",
+     "h11_1",
+     "h11_2",
+     "h11_3",
+     "h11_4",
+     "h11_5",
+     "h11_6",
+     "h11_7",
+     "h11_8",
+     "h11_9",
+     "h11_10",
+     "h11_11",
+     "h11_12",
+     "h11_13",
+     "h11_14",
+     "h11_15",
+     "h11_16",
+     "h11_17",
+     "h11_18",
+     "h11_19",
+     "h12_0",
+     "h12_1",
+     "h12_2",
+     "h12_3",
+     "h12_4",
+     "h12_5",
+     "h12_6",
+     "h12_7",
+     "h12_8",
+     "h12_9",
+     "h12_10",
+     "h12_11",
+     "h12_12",
+     "h12_13",
+     "h12_14",
+     "h12_15",
+     "h12_16",
+     "h12_17",
+     "h12_18",
+     "h12_19",
+     "h13_0",
+     "h13_1",
+     "h13_2",
+     "h13_3",
+     "h13_4",
+     "h13_5",
+     "h13_6",
+     "h13_7",
+     "h13_8",
+     "h13_9",
+     "h13_10",
+     "h13_11",
+     "h13_12",
+     "h13_13",
+     "h13_14",
+     "h13_15",
+     "h13_16",
+     "h13_17",
+     "h13_18",
+     "h13_19",
+     "h14_0",
+     "h14_1",
+     "h14_2",
+     "h14_3",
+     "h14_4",
+     "h14_5",
+     "h14_6",
+     "h14_7",
+     "h14_8",
+     "h14_9",
+     "h14_10",
+     "h14_11",
+     "h14_12",
+     "h14_13",
+     "h14_14",
+     "h14_15",
+     "h14_16",
+     "h14_17",
+     "h14_18",
+     "h14_19",
+     "h15_0",
+     "h15_1",
+     "h15_2",
+     "h15_3",
+     "h15_4",
+     "h15_5",
+     "h15_6",
+     "h15_7",
+     "h15_8",
+     "h15_9",
+     "h15_10",
+     "h15_11",
+     "h15_12",
+     "h15_13",
+     "h15_14",
+     "h15_15",
+     "h15_16",
+     "h15_17",
+     "h15_18",
+     "h15_19",
+     "h16_0",
+     "h16_1",
+     "h16_2",
+     "h16_3",
+     "h16_4",
+     "h16_5",
+     "h16_6",
+     "h16_7",
+     "h16_8",
+     "h16_9",
+     "h16_10",
+     "h16_11",
+     "h16_12",
+     "h16_13",
+     "h16_14",
+     "h16_15",
+     "h16_16",
+     "h16_17",
+     "h16_18",
+     "h16_19",
+     "h17_0",
+     "h17_1",
+     "h17_2",
+     "h17_3",
+     "h17_4",
+     "h17_5",
+     "h17_6",
+     "h17_7",
+     "h17_8",
+     "h17_9",
+     "h17_10",
+     "h17_11",
+     "h17_12",
+     "h17_13",
+     "h17_14",
+     "h17_15",
+     "h17_16",
+     "h17_17",
+     "h17_18",
+     "h17_19",
+     "h18_0",
+     "h18_1",
+     "h18_2",
+     "h18_3",
+     "h18_4",
+     "h18_5",
+     "h18_6",
+     "h18_7",
+     "h18_8",
+     "h18_9",
+     "h18_10",
+     "h18_11",
+     "h18_12",
+     "h18_13",
+     "h18_14",
+     "h18_15",
+     "h18_16",
+     "h18_17",
+     "h18_18",
+     "h18_19",
+     "h19_0",
+     "h19_1",
+     "h19_2",
+     "h19_3",
+     "h19_4",
+     "h19_5",
+     "h19_6",
+     "h19_7",
+     "h19_8",
+     "h19_9",
+     "h19_10",
+     "h19_11",
+     "h19_12",
+     "h19_13",
+     "h19_14",
+     "h19_15",
+     "h19_16",
+     "h19_17",
+     "h19_18",
+     "h19_19"
+    ],
+    "diameter": 6,
+    "targets": [
+     "A"
+    ],
+    "name": "H"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     100010.0,
+     -199990.0,
+     50010.0
+    ],
+    "direction": [
+     0,
+     0,
+     -1
+    ],
+    "diameter": 3,
+    "targets": [
+     "A"
+    ],
+    "type": "simple"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     100410.0,
+     -199990.0,
+     50010.0
+    ],
+    "direction": [
+     0,
+     0,
+     -1
+    ],
+    "diameter": 3,
+    "targets": [
+     "A"
+    ],
+    "type": "simple"
+   }
+  }
+ ]
+}

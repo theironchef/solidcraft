@@ -1,0 +1,42 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 60,
+    "height": 10,
+    "corner": [
+     -73210.5,
+     41234.7,
+     88000.3
+    ],
+    "operation": "new",
+    "name": "A",
+    "body_name": "A"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     -73195.5,
+     41279.7,
+     88010.3
+    ],
+    "direction": [
+     0,
+     0,
+     -1
+    ],
+    "targets": [
+     "A"
+    ],
+    "diameter": 5,
+    "type": "countersink",
+    "cs_diameter": 10,
+    "cs_angle": 90
+   }
+  }
+ ]
+}

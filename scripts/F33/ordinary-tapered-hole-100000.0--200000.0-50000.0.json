@@ -1,0 +1,42 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 60,
+    "height": 10,
+    "corner": [
+     100000.0,
+     -200000.0,
+     50000.0
+    ],
+    "operation": "new",
+    "name": "A",
+    "body_name": "A"
+   }
+  },
+  {
+   "command": "solid.cone",
+   "params": {
+    "radius": 4.0,
+    "top_radius": 6.0,
+    "height": 10.0,
+    "base": [
+     100015.0,
+     -199955.0,
+     50000.0
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "operation": "cut",
+    "targets": [
+     "A"
+    ]
+   }
+  }
+ ]
+}

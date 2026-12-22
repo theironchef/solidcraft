@@ -1,0 +1,40 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 60,
+    "height": 10,
+    "corner": [
+     100000.0,
+     -200000.0,
+     50000.0
+    ],
+    "operation": "new",
+    "name": "A",
+    "body_name": "A"
+   }
+  },
+  {
+   "command": "solid.hole",
+   "params": {
+    "position": [
+     100045.0,
+     -199985.0,
+     50010.0
+    ],
+    "direction": [
+     0,
+     0,
+     -1
+    ],
+    "targets": [
+     "A"
+    ],
+    "diameter": 10,
+    "type": "simple"
+   }
+  }
+ ]
+}

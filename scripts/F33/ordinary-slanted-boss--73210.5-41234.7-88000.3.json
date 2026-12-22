@@ -1,0 +1,41 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 60,
+    "width": 60,
+    "height": 10,
+    "corner": [
+     -73210.5,
+     41234.7,
+     88000.3
+    ],
+    "operation": "new",
+    "name": "A",
+    "body_name": "A"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 4.0,
+    "height": 12.0,
+    "base": [
+     -73180.5,
+     41264.7,
+     88005.3
+    ],
+    "axis": [
+     0.3,
+     0.1,
+     1
+    ],
+    "operation": "join",
+    "targets": [
+     "A"
+    ]
+   }
+  }
+ ]
+}
