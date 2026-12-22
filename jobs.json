@@ -1,0 +1,66 @@
+[
+ {
+  "name": "cli",
+  "ref": "claude/project-thread-vtriq5",
+  "build": "cargo build --profile ci -p solidcraft-cli -j 2",
+  "test": "find target/ci -maxdepth 1 -type f -executable -exec ls -l {} + ; cp target/ci/solidcraft-cli $OUT/",
+  "upstream": false,
+  "vulkan": false
+ },
+ {
+  "name": "integration",
+  "ref": "claude/project-thread-vtriq5",
+  "build": "cargo test --profile ci -p solidcraft-engine --test integration --no-run -j 2",
+  "test": "cargo test --profile ci -p solidcraft-engine --test integration --no-fail-fast",
+  "upstream": false,
+  "vulkan": true
+ },
+ {
+  "name": "solidcore-kernel-lib",
+  "ref": "claude/project-thread-vtriq5",
+  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-run -j 3",
+  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-fail-fast",
+  "upstream": true,
+  "vulkan": false
+ },
+ {
+  "name": "solidcore-blend-lib",
+  "ref": "claude/project-thread-vtriq5",
+  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-blend --lib --no-run -j 3",
+  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-blend --lib --no-fail-fast",
+  "upstream": true,
+  "vulkan": false
+ },
+ {
+  "name": "solidcore-offset",
+  "ref": "claude/project-thread-vtriq5",
+  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-offset --no-run -j 3",
+  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-offset --no-fail-fast",
+  "upstream": true,
+  "vulkan": false
+ },
+ {
+  "name": "solidcore-ops",
+  "ref": "claude/project-thread-vtriq5",
+  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-ops --no-run -j 3",
+  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-ops --no-fail-fast",
+  "upstream": true,
+  "vulkan": false
+ },
+ {
+  "name": "goldens",
+  "ref": "claude/project-thread-vtriq5",
+  "build": "cd solidcore && cargo build --profile goldens -p goldens -j 3",
+  "test": "cd solidcore && mkdir head && cp crates/goldens/expected/known_failing.json head/ && bin/goldens/goldens --all --bless --soundness --goldens-dir head --jobs 0 --no-report; rc=$?; cp -r head $OUT/; exit $rc",
+  "upstream": true,
+  "vulkan": false
+ },
+ {
+  "name": "engine-lib",
+  "ref": "claude/project-thread-vtriq5",
+  "build": "cargo test --profile ci -p solidcraft-engine --lib --no-run -j 1",
+  "test": "cargo test --profile ci -p solidcraft-engine --lib --no-fail-fast",
+  "upstream": false,
+  "vulkan": true
+ }
+]

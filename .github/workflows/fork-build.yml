@@ -1,0 +1,83 @@
+# Builds and tests any ref of this repository on GitHub's standard runners.
+# This branch shares no history with main, so it can't be merged or become part of a pull request.
+# To start a run: edit jobs.json (the ref and the commands) and push.
+name: Fork build
+
+on:
+  push:
+    branches: [claude/project-thread-wcy0pb]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  RUST_MIN_STACK: "8388608"
+  SOLIDCORE_REQUIRE_UPSTREAM: "1"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.read.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: read
+        run: echo "jobs=$(jq -c . jobs.json)" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    name: ${{ matrix.job.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - name: Free disk and add swap
+        run: |
+          df -h / /mnt || true
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo swapoff -a
+          sudo fallocate -l 14G /fork-build.swap
+          sudo chmod 600 /fork-build.swap && sudo mkswap /fork-build.swap && sudo swapon /fork-build.swap
+          nproc; free -h; df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: lab
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.job.ref }}
+          path: src
+          persist-credentials: false
+      - name: Upstream sources (TestFiles)
+        if: matrix.job.upstream
+        working-directory: src/solidcore
+        run: |
+          while IFS='=' read -r k v; do
+            case "$k" in
+              UPSTREAM_REPO|UPSTREAM_VERSION|UPSTREAM_COMMIT) export "$k=$v" ;;
+            esac
+          done < scripts/upstream-pin.env
+          git init -q upstream
+          git -C upstream remote add origin "$UPSTREAM_REPO"
+          git -C upstream fetch -q --depth 1 origin "$UPSTREAM_COMMIT" || git -C upstream fetch -q origin
+          git -C upstream checkout -q --detach "$UPSTREAM_COMMIT"
+      - name: Graphics driver for app tests
+        if: matrix.job.vulkan
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mesa-vulkan-drivers libvulkan1
+      - name: Run
+        working-directory: src
+        env:
+          BUILD: ${{ matrix.job.build }}
+          TEST: ${{ matrix.job.test }}
+        run: bash "$GITHUB_WORKSPACE/lab/run.sh"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.job.name }}
+          path: out/
+          retention-days: 7
