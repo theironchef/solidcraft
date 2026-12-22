@@ -1,0 +1,1 @@
+{"commands": [{"command": "solid.torus", "params": {"center": [0, 0, 0], "major": 0.3, "minor": 0.08, "operation": "new", "body_name": "A"}}, {"command": "solid.box", "params": {"length": 0.92, "width": 0.46001000000000003, "height": 0.92, "corner": [-0.46, -1e-05, -0.46], "operation": "cut", "targets": ["A"]}}]}
