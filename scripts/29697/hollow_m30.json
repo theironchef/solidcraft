@@ -1,0 +1,56 @@
+{
+ "commands": [
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 20,
+    "height": 60,
+    "base": [
+     0,
+     0,
+     0
+    ],
+    "operation": "new",
+    "body_name": "Part"
+   }
+  },
+  {
+   "command": "solid.shell",
+   "params": {
+    "faces": [],
+    "thickness": 2.4,
+    "body": "Part"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 2.4,
+    "height": 20,
+    "base": [
+     17.59999,
+     0.0,
+     40
+    ],
+    "axis": "Z",
+    "operation": "cut",
+    "targets": [
+     "Part"
+    ]
+   }
+  },
+  {
+   "command": "solid.offset_face",
+   "params": {
+    "faces": [
+     [
+      0,
+      0,
+      60
+     ]
+    ],
+    "distance": 30
+   }
+  }
+ ]
+}

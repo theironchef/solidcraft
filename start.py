@@ -18,7 +18,7 @@ SUITES = {"kernel-lib": "-p solidcore-kernel --lib", "blend-lib": "-p solidcore-
 
 APPS = "-p solidcraft-cli -p solidcraft-engine --bin solidcraft-cli --test integration"
 APP_BUILD = f"cargo test --profile ci {APPS} --no-run -j 4"  # one selection, so the saved build always fits
-GOLD = "(cd solidcore && cargo build --profile goldens -p goldens -j 3 --target-dir target)"
+GOLD = "(cd solidcore && cargo build --profile goldens -p goldens -j 4 --target-dir target)"
 
 
 def job(ref, merge, group, preset):
@@ -28,10 +28,10 @@ def job(ref, merge, group, preset):
     up = vk = False
     if kind in SUITES:
         c = f"cargo test {SC} {SUITES[kind]}"
-        build, test, up = f"{c} --no-run -j 3", f"{c} --no-fail-fast", True
+        build, test, up = f"{c} --no-run -j 4", f"{c} --no-fail-fast", True
     elif kind == "solidcore-release":
         c = "cargo test --manifest-path solidcore/Cargo.toml --release -p solidcore"
-        build, test, up = f"{c} --no-run -j 2", f"{c} --no-fail-fast", True
+        build, test, up = f"{c} --no-run -j 4", f"{c} --no-fail-fast", True
     elif kind == "cli":
         build, test = CLI, "strip -o $OUT/solidcraft-cli target/ci/solidcraft-cli"
     elif kind == "rows":
@@ -40,7 +40,7 @@ def job(ref, merge, group, preset):
         build, test = CLI, f"strip -o $OUT/solidcraft-cli target/ci/solidcraft-cli; bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/{arg}"
     elif kind in ("integration", "app-test"):
         c = f"{APP} --test integration"
-        build, test, vk = f"{c} --no-run -j 2", f"{c} --no-fail-fast" + (f" -- {arg}" if arg else ""), True
+        build, test, vk = f"{c} --no-run -j 4", f"{c} --no-fail-fast" + (f" -- {arg}" if arg else ""), True
     elif kind == "app":  # the command line app and the integration tests in one job, and row scripts
         build, vk = APP_BUILD, True
         test = "strip -o $OUT/solidcraft-cli target/ci/solidcraft-cli; "
@@ -48,14 +48,14 @@ def job(ref, merge, group, preset):
             test += f"bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/{arg}; "
         test += f"cargo test --profile ci {APPS} --no-fail-fast"
     elif kind == "warm-core":
-        build = "; ".join([f"cargo test {SC} {x} --no-run -j 3" for x in SUITES.values()] + [GOLD])
+        build = "; ".join([f"cargo test {SC} {x} --no-run -j 4" for x in SUITES.values()] + [GOLD])
         test, up = "", True
     elif kind == "warm-app":
         build, test, vk = APP_BUILD, "", True
     elif kind == "engine-lib":
         build, test, vk = f"{APP} --lib --no-run -j 1", f"{APP} --lib --no-fail-fast", True
     elif kind == "goldens":
-        build = "cd solidcore && cargo build --profile goldens -p goldens -j 3 --target-dir target"
+        build = "cd solidcore && cargo build --profile goldens -p goldens -j 4 --target-dir target"
         test = ("cd solidcore && mkdir head && cp crates/goldens/expected/known_failing.json head/ && rc=0; "
                 "target/goldens/goldens --all --bless --soundness --goldens-dir head --jobs 0 --no-report || rc=$?; "
                 "cp -r head $OUT/; exit $rc")
