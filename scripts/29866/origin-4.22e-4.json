@@ -1,0 +1,1 @@
+{"commands": [{"command": "solid.cone", "params": {"radius": 0.15, "top_radius": 0.0, "height": 0.2, "base": [0.3, 0.2, 0], "axis": [0, 0, 1], "operation": "new", "name": "A", "body_name": "A"}}, {"command": "solid.box", "params": {"length": 0.6, "width": 0.4, "height": 0.25, "corner": [0, 0, 0.199578], "operation": "intersect", "name": "B", "targets": ["A"]}}]}
