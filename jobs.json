@@ -1,10 +1,10 @@
 [
  {
-  "cache": "core",
+  "cache": "coreinc",
   "save": true,
-  "incremental": false,
+  "incremental": true,
   "target": "solidcore/target",
-  "name": "warm-core",
+  "name": "warm-core-inc",
   "ref": "820addfabbaa7400f8c7926f6f6b0342fae53efe",
   "merge": "",
   "group": "cached-820addfabbaa7400f8c7926f6f6b0342fae53efe",
@@ -12,19 +12,5 @@
   "test": "",
   "upstream": true,
   "vulkan": false
- },
- {
-  "cache": "app",
-  "save": true,
-  "incremental": false,
-  "target": "target",
-  "name": "warm-app",
-  "ref": "820addfabbaa7400f8c7926f6f6b0342fae53efe",
-  "merge": "",
-  "group": "cached-820addfabbaa7400f8c7926f6f6b0342fae53efe",
-  "build": "cargo test --profile ci -p solidcraft-cli -p solidcraft-engine --bin solidcraft-cli --test integration --no-run -j 4",
-  "test": "",
-  "upstream": false,
-  "vulkan": true
  }
 ]
