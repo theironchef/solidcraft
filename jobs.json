@@ -3,14 +3,14 @@
   "cache": "",
   "save": false,
   "incremental": false,
-  "target": "solidcore/target",
-  "name": "goldens",
-  "ref": "a48f9c97b7d003444c2c71e7418c054541e066ca",
+  "target": "target",
+  "name": "integration",
+  "ref": "26ebe8f63ab31dc7df19896cb36956d6f9b01c6f",
   "merge": "",
-  "group": "a48f9c97b7d003444c2c71e7418c054541e066ca",
-  "build": "cd solidcore && cargo build --profile goldens -p goldens -j 3 --target-dir target",
-  "test": "cd solidcore && mkdir head && cp crates/goldens/expected/known_failing.json head/ && rc=0; target/goldens/goldens --all --bless --soundness --goldens-dir head --jobs 0 --no-report || rc=$?; cp -r head $OUT/; exit $rc",
-  "upstream": true,
-  "vulkan": false
+  "group": "claude/project-thread-vcycrm",
+  "build": "cargo test --profile ci -p solidcraft-engine --test integration --no-run -j 2",
+  "test": "cargo test --profile ci -p solidcraft-engine --test integration --no-fail-fast",
+  "upstream": false,
+  "vulkan": true
  }
 ]
