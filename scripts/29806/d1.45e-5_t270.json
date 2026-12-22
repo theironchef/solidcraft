@@ -1,0 +1,107 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 10.0,
+    "width": 10.0,
+    "height": 10.0,
+    "corner": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "operation": "new",
+    "body_name": "A"
+   }
+  },
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 10.0,
+    "width": 10.0,
+    "height": 20.0,
+    "corner": [
+     0.0,
+     0.0,
+     -10.0
+    ],
+    "operation": "new",
+    "body_name": "B"
+   }
+  },
+  {
+   "command": "solid.move",
+   "params": {
+    "bodies": [
+     "B"
+    ],
+    "origin": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "angle": 45.0
+   }
+  },
+  {
+   "command": "solid.move",
+   "params": {
+    "bodies": [
+     "B"
+    ],
+    "origin": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "angle": 45.0,
+    "translate": [
+     5.0,
+     9.999989746951673,
+     9.999989746951673
+    ]
+   }
+  },
+  {
+   "command": "solid.move",
+   "params": {
+    "bodies": [
+     "A",
+     "B"
+    ],
+    "origin": [
+     5.0,
+     5.0,
+     0.0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "angle": 270.0
+   }
+  },
+  {
+   "command": "solid.combine",
+   "params": {
+    "target": "A",
+    "tools": [
+     "B"
+    ],
+    "operation": "join"
+   }
+  }
+ ]
+}
