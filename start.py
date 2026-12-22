@@ -18,7 +18,7 @@ SUITES = {"kernel-lib": "-p solidcore-kernel --lib", "blend-lib": "-p solidcore-
 
 APPS = "-p solidcraft-cli -p solidcraft-engine --bin solidcraft-cli --test integration"
 APP_BUILD = f"cargo test --profile ci {APPS} --no-run -j 4"  # one selection, so the saved build always fits
-GOLD = "(cd solidcore && cargo build --profile goldens -p goldens -j 3)"
+GOLD = "(cd solidcore && cargo build --profile goldens -p goldens -j 3 --target-dir target)"
 
 
 def job(ref, merge, group, preset):
@@ -55,9 +55,9 @@ def job(ref, merge, group, preset):
     elif kind == "engine-lib":
         build, test, vk = f"{APP} --lib --no-run -j 1", f"{APP} --lib --no-fail-fast", True
     elif kind == "goldens":
-        build = "cd solidcore && cargo build --profile goldens -p goldens -j 3"
+        build = "cd solidcore && cargo build --profile goldens -p goldens -j 3 --target-dir target"
         test = ("cd solidcore && mkdir head && cp crates/goldens/expected/known_failing.json head/ && rc=0; "
-                "bin/goldens/goldens --all --bless --soundness --goldens-dir head --jobs 0 --no-report || rc=$?; "
+                "target/goldens/goldens --all --bless --soundness --goldens-dir head --jobs 0 --no-report || rc=$?; "
                 "cp -r head $OUT/; exit $rc")
         up = True
     else:
