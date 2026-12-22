@@ -2,7 +2,6 @@
 # This branch shares no history with main, so it can't be merged or become part of a pull request.
 # To start a run: edit jobs.json (the ref and the commands) and push.
 name: Fork build
-run-name: "${{ github.event.head_commit.message }}"
 
 on:
   push:
@@ -33,6 +32,10 @@ jobs:
     name: ${{ matrix.job.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
+    # A newer push of the same branch replaces that branch's older run of the same check.
+    concurrency:
+      group: fork-build-${{ matrix.job.group }}-${{ matrix.job.name }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +57,16 @@ jobs:
           ref: ${{ matrix.job.ref }}
           path: src
           persist-credentials: false
+          fetch-depth: ${{ matrix.job.merge && '0' || '1' }}
+          filter: ${{ matrix.job.merge && 'blob:none' || '' }}
+      - name: Merge the base (on this machine only)
+        if: matrix.job.merge
+        working-directory: src
+        env:
+          BASE: ${{ matrix.job.merge }}
+        run: |
+          git log -1 --format='tested head %H'
+          git -c user.name=fork-build -c user.email=fork-build@users.noreply.github.com merge --no-edit "$BASE"
       - name: Upstream sources (TestFiles)
         if: matrix.job.upstream
         working-directory: src/solidcore

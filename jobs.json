@@ -1,9 +1,31 @@
 [
  {
+  "name": "kernel-lib",
+  "ref": "57b6c524ab81a4bc26d313ddac3c34fe2d1647ed",
+  "merge": "820addfabbaa7400f8c7926f6f6b0342fae53efe",
+  "group": "claude/project-thread-vcycrm",
+  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-run -j 3",
+  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-fail-fast",
+  "upstream": true,
+  "vulkan": false
+ },
+ {
   "name": "goldens",
-  "ref": "820addfabbaa7400f8c7926f6f6b0342fae53efe",
+  "ref": "57b6c524ab81a4bc26d313ddac3c34fe2d1647ed",
+  "merge": "820addfabbaa7400f8c7926f6f6b0342fae53efe",
+  "group": "claude/project-thread-vcycrm",
   "build": "cd solidcore && cargo build --profile goldens -p goldens -j 3",
   "test": "cd solidcore && mkdir head && cp crates/goldens/expected/known_failing.json head/ && rc=0; bin/goldens/goldens --all --bless --soundness --goldens-dir head --jobs 0 --no-report || rc=$?; cp -r head $OUT/; exit $rc",
+  "upstream": true,
+  "vulkan": false
+ },
+ {
+  "name": "solidcore-release",
+  "ref": "57b6c524ab81a4bc26d313ddac3c34fe2d1647ed",
+  "merge": "820addfabbaa7400f8c7926f6f6b0342fae53efe",
+  "group": "claude/project-thread-vcycrm",
+  "build": "cargo test --manifest-path solidcore/Cargo.toml --release -p solidcore --no-run -j 2",
+  "test": "cargo test --manifest-path solidcore/Cargo.toml --release -p solidcore --no-fail-fast",
   "upstream": true,
   "vulkan": false
  }
