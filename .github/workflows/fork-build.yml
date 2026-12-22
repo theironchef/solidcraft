@@ -97,7 +97,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/lab/fresh.sh" "${{ matrix.job.target }}"
       - name: Graphics driver for app tests
         if: matrix.job.vulkan
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mesa-vulkan-drivers libvulkan1
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgles2 libgl1-mesa-dri
       - name: Run
         working-directory: src
         env:
