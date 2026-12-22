@@ -1,62 +1,22 @@
 [
  {
-  "name": "kernel-lib",
-  "ref": "975fcf0d816fd614aa8f93445b3ccccf0d4aa1e7",
+  "name": "rows-29854",
+  "ref": "09de8fd4293fe1ef3b8fe8fcb79d2d541c092515",
   "merge": "",
-  "group": "claude/project-thread-q3upd7",
-  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-run -j 3",
-  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-fail-fast",
-  "upstream": true,
-  "vulkan": false
- },
- {
-  "name": "offset",
-  "ref": "975fcf0d816fd614aa8f93445b3ccccf0d4aa1e7",
-  "merge": "",
-  "group": "claude/project-thread-q3upd7",
-  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-offset --no-run -j 3",
-  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-offset --no-fail-fast",
-  "upstream": true,
-  "vulkan": false
- },
- {
-  "name": "ops",
-  "ref": "975fcf0d816fd614aa8f93445b3ccccf0d4aa1e7",
-  "merge": "",
-  "group": "claude/project-thread-q3upd7",
-  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-ops --no-run -j 3",
-  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-ops --no-fail-fast",
-  "upstream": true,
+  "group": "claude/project-thread-uxfn7u",
+  "build": "cargo build --profile ci -p solidcraft-cli -j 2",
+  "test": "cp target/ci/solidcraft-cli $OUT/; bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/29854",
+  "upstream": false,
   "vulkan": false
  },
  {
   "name": "goldens",
-  "ref": "975fcf0d816fd614aa8f93445b3ccccf0d4aa1e7",
+  "ref": "09de8fd4293fe1ef3b8fe8fcb79d2d541c092515",
   "merge": "",
-  "group": "claude/project-thread-q3upd7",
+  "group": "claude/project-thread-uxfn7u",
   "build": "cd solidcore && cargo build --profile goldens -p goldens -j 3",
   "test": "cd solidcore && mkdir head && cp crates/goldens/expected/known_failing.json head/ && rc=0; bin/goldens/goldens --all --bless --soundness --goldens-dir head --jobs 0 --no-report || rc=$?; cp -r head $OUT/; exit $rc",
   "upstream": true,
-  "vulkan": false
- },
- {
-  "name": "blend-lib",
-  "ref": "975fcf0d816fd614aa8f93445b3ccccf0d4aa1e7",
-  "merge": "",
-  "group": "claude/project-thread-q3upd7",
-  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-blend --lib --no-run -j 3",
-  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-blend --lib --no-fail-fast",
-  "upstream": true,
-  "vulkan": false
- },
- {
-  "name": "rows-32231",
-  "ref": "975fcf0d816fd614aa8f93445b3ccccf0d4aa1e7",
-  "merge": "",
-  "group": "claude/project-thread-q3upd7",
-  "build": "cargo build --profile ci -p solidcraft-cli -j 2",
-  "test": "cp target/ci/solidcraft-cli $OUT/; bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/32231",
-  "upstream": false,
   "vulkan": false
  }
 ]

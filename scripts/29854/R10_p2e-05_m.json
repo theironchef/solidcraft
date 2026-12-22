@@ -1,0 +1,1 @@
+{"commands": [{"command": "solid.sphere", "params": {"center": [0.0, 0.0, 0.0], "radius": 10.0, "operation": "new", "name": "A", "body_name": "A"}}, {"command": "solid.box", "params": {"height": 40.0, "operation": "cut", "name": "K", "targets": ["A"], "corner": [-20.0, 2e-05, -20.0], "length": 20.0, "width": 19.99998}}]}
