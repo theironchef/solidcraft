@@ -1,0 +1,56 @@
+{
+ "commands": [
+  {
+   "command": "solid.box",
+   "params": {
+    "length": 0.6,
+    "width": 0.4,
+    "height": 0.25,
+    "corner": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "operation": "new",
+    "name": "A",
+    "body_name": "A"
+   }
+  },
+  {
+   "command": "solid.cylinder",
+   "params": {
+    "radius": 0.05,
+    "height": 0.25,
+    "base": [
+     0.10999,
+     0.2,
+     0.0
+    ],
+    "axis": [
+     0,
+     0,
+     1
+    ],
+    "operation": "cut",
+    "name": "H",
+    "targets": [
+     "A"
+    ]
+   }
+  },
+  {
+   "command": "solid.shell",
+   "params": {
+    "faces": [
+     [
+      0.525,
+      0.2,
+      0.25
+     ]
+    ],
+    "thickness": 0.03,
+    "body": "A"
+   }
+  }
+ ]
+}

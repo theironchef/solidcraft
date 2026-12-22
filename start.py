@@ -31,7 +31,7 @@ def job(ref, merge, group, preset):
     elif kind == "rows":
         if not os.path.isdir(f"scripts/{arg}"):
             sys.exit(f"no folder scripts/{arg}")
-        build, test = CLI, f"bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/{arg}"
+        build, test = CLI, f"cp target/ci/solidcraft-cli $OUT/; bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/{arg}"
     elif kind in ("integration", "app-test"):
         c = f"{APP} --test integration"
         build, test, vk = f"{c} --no-run -j 2", f"{c} --no-fail-fast" + (f" -- {arg}" if arg else ""), True
