@@ -1,0 +1,36 @@
+{
+ "commands": [
+  {
+   "command": "solid.torus",
+   "params": {
+    "center": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "major": 30000,
+    "minor": 8000,
+    "operation": "new",
+    "name": "A",
+    "body_name": "A"
+   }
+  },
+  {
+   "command": "solid.torus",
+   "params": {
+    "center": [
+     0.0,
+     0.0,
+     13000.0
+    ],
+    "major": 30000,
+    "minor": 6000,
+    "operation": "intersect",
+    "name": "B",
+    "targets": [
+     "A"
+    ]
+   }
+  }
+ ]
+}
