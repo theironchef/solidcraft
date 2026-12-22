@@ -10,7 +10,7 @@ import json, os, re, subprocess, sys
 
 SC = "--manifest-path solidcore/Cargo.toml --profile goldens"
 APP = "cargo test --profile ci -p solidcraft-engine"
-CLI = "cargo build --profile ci -p solidcraft-cli -j 2"
+CLI = "cargo build --profile ci -p solidcraft-cli -j 4"
 SUITES = {"kernel-lib": "-p solidcore-kernel --lib", "blend-lib": "-p solidcore-blend --lib",
           "offset": "-p solidcore-offset", "ops": "-p solidcore-ops"}
 
@@ -27,11 +27,11 @@ def job(ref, merge, group, preset):
         c = "cargo test --manifest-path solidcore/Cargo.toml --release -p solidcore"
         build, test, up = f"{c} --no-run -j 2", f"{c} --no-fail-fast", True
     elif kind == "cli":
-        build, test = CLI, "cp target/ci/solidcraft-cli $OUT/"
+        build, test = CLI, "strip -o $OUT/solidcraft-cli target/ci/solidcraft-cli"
     elif kind == "rows":
         if not os.path.isdir(f"scripts/{arg}"):
             sys.exit(f"no folder scripts/{arg}")
-        build, test = CLI, f"cp target/ci/solidcraft-cli $OUT/; bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/{arg}"
+        build, test = CLI, f"strip -o $OUT/solidcraft-cli target/ci/solidcraft-cli; bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/{arg}"
     elif kind in ("integration", "app-test"):
         c = f"{APP} --test integration"
         build, test, vk = f"{c} --no-run -j 2", f"{c} --no-fail-fast" + (f" -- {arg}" if arg else ""), True
