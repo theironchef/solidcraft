@@ -5,7 +5,7 @@ REF is a branch or a full commit hash. With +BASE_SHA, that commit is merged int
 warm-core and warm-app save a build of REF (use main); app starts from the newest saved one (--fresh: from nothing);
 --cache does the same for the kernel checks.
 
-Presets: cli, integration, engine-lib, kernel-lib, blend-lib, offset, ops, solidcore-release, goldens,
+Presets: cli, integration, engine-lib[:FILTER], kernel-lib, blend-lib, offset, ops, solidcore-release, goldens,
 rows:FOLDER (build the CLI, run scripts/FOLDER/*.json), app[:FOLDER] (CLI, rows and integration tests in one job), app-test:FILTER (integration tests by name).
 """
 import json, os, re, subprocess, sys
@@ -54,7 +54,9 @@ def job(ref, merge, group, preset):
     elif kind == "warm-app":
         build, test, vk = APP_BUILD, "", True
     elif kind == "engine-lib":
-        build, test, vk = f"{APP} --lib --no-run -j 1", f"{APP} --lib --no-fail-fast", True
+        # the test program needs one compile job for its memory; everything under it can use four
+        build = f"cargo build --profile ci --locked -p solidcraft-engine -j 4 && {APP} --locked --lib --no-run -j 1"
+        test, vk = f"{APP} --locked --lib --no-fail-fast" + (f" -- {arg}" if arg else ""), True
     elif kind == "goldens":
         build = "cd solidcore && cargo build --profile goldens -p goldens -j 4 --target-dir target"
         test = ("cd solidcore && mkdir head && cp crates/goldens/expected/known_failing.json head/ && rc=0; "
@@ -65,7 +67,7 @@ def job(ref, merge, group, preset):
         sys.exit(f"unknown preset: {preset}")
     name = re.sub(r"[^A-Za-z0-9_.-]", "-", preset)
     core = kind in SUITES or kind in ("goldens", "warm-core")
-    cache = ("core" if core else "app" if kind in ("app", "warm-app") else "") if CACHE or (kind == "app" and not FRESH) else ""
+    cache = ("core" if core else "app" if kind in ("app", "warm-app", "engine-lib") else "") if CACHE or (kind in ("app", "engine-lib") and not FRESH) else ""
     if cache and INC:
         cache += "inc"
         name += "-inc"
