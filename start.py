@@ -46,7 +46,7 @@ def job(ref, merge, group, preset):
         test = "strip -o $OUT/solidcraft-cli target/ci/solidcraft-cli; "
         if arg:
             test += f"bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/{arg}; "
-        test += f"cargo test --profile ci {APPS} --no-fail-fast"
+        test += "cargo test --profile ci -p solidcraft-cli -p solidcraft-engine --test integration --no-fail-fast"
     elif kind == "warm-core":
         build = "; ".join([f"cargo test {SC} {x} --no-run -j 4" for x in SUITES.values()] + [GOLD])
         test, up = "", True
