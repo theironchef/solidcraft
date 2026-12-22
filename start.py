@@ -2,7 +2,8 @@
 """Write jobs.json for one ref: python3 -I start.py REF[+BASE_SHA] PRESET [PRESET...]  (then commit and push).
 
 REF is a branch or a full commit hash. With +BASE_SHA, that commit is merged into it on the runner first.
-warm-core and warm-app save a build of REF (use main); --cache starts from the newest saved one.
+warm-core and warm-app save a build of REF (use main); app starts from the newest saved one (--fresh: from nothing);
+--cache does the same for the kernel checks.
 
 Presets: cli, integration, engine-lib, kernel-lib, blend-lib, offset, ops, solidcore-release, goldens,
 rows:FOLDER (build the CLI, run scripts/FOLDER/*.json), app[:FOLDER] (CLI, rows and integration tests in one job), app-test:FILTER (integration tests by name).
@@ -64,7 +65,7 @@ def job(ref, merge, group, preset):
         sys.exit(f"unknown preset: {preset}")
     name = re.sub(r"[^A-Za-z0-9_.-]", "-", preset)
     core = kind in SUITES or kind in ("goldens", "warm-core")
-    cache = ("core" if core else "app" if kind in ("app", "warm-app") else "") if CACHE else ""
+    cache = ("core" if core else "app" if kind in ("app", "warm-app") else "") if CACHE or (kind == "app" and not FRESH) else ""
     if cache and INC:
         cache += "inc"
         name += "-inc"
@@ -74,8 +75,9 @@ def job(ref, merge, group, preset):
 if len(sys.argv) < 3:
     sys.exit(__doc__)
 INC = "--inc" in sys.argv      # incremental compilation, with its own saved build
+FRESH = "--fresh" in sys.argv  # build "app" from nothing
 CACHE = INC or "--cache" in sys.argv or any(a.startswith("warm-") for a in sys.argv)
-sys.argv = [a for a in sys.argv if a not in ("--inc", "--cache")]
+sys.argv = [a for a in sys.argv if a not in ("--inc", "--cache", "--fresh")]
 group, _, base = sys.argv[1].partition("+")
 sha = group
 if not re.fullmatch("[0-9a-f]{40}", group):
