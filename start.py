@@ -2,9 +2,10 @@
 """Write jobs.json for one ref: python3 -I start.py REF[+BASE_SHA] PRESET [PRESET...]  (then commit and push).
 
 REF is a branch or a full commit hash. With +BASE_SHA, that commit is merged into it on the runner first.
+warm-core and warm-app save a build of REF (use main); --cache starts from the newest saved one.
 
 Presets: cli, integration, engine-lib, kernel-lib, blend-lib, offset, ops, solidcore-release, goldens,
-rows:FOLDER (build the CLI, run scripts/FOLDER/*.json), app-test:FILTER (integration tests by name).
+rows:FOLDER (build the CLI, run scripts/FOLDER/*.json), app[:FOLDER] (CLI, rows and integration tests in one job), app-test:FILTER (integration tests by name).
 """
 import json, os, re, subprocess, sys
 
@@ -13,6 +14,11 @@ APP = "cargo test --profile ci -p solidcraft-engine"
 CLI = "cargo build --profile ci -p solidcraft-cli -j 4"
 SUITES = {"kernel-lib": "-p solidcore-kernel --lib", "blend-lib": "-p solidcore-blend --lib",
           "offset": "-p solidcore-offset", "ops": "-p solidcore-ops"}
+
+
+APPS = "-p solidcraft-cli -p solidcraft-engine --bin solidcraft-cli --test integration"
+APP_BUILD = f"cargo test --profile ci {APPS} --no-run -j 4"  # one selection, so the saved build always fits
+GOLD = "(cd solidcore && cargo build --profile goldens -p goldens -j 3)"
 
 
 def job(ref, merge, group, preset):
@@ -35,6 +41,17 @@ def job(ref, merge, group, preset):
     elif kind in ("integration", "app-test"):
         c = f"{APP} --test integration"
         build, test, vk = f"{c} --no-run -j 2", f"{c} --no-fail-fast" + (f" -- {arg}" if arg else ""), True
+    elif kind == "app":  # the command line app and the integration tests in one job, and row scripts
+        build, vk = APP_BUILD, True
+        test = "strip -o $OUT/solidcraft-cli target/ci/solidcraft-cli; "
+        if arg:
+            test += f"bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/{arg}; "
+        test += f"cargo test --profile ci {APPS} --no-fail-fast"
+    elif kind == "warm-core":
+        build = "; ".join([f"cargo test {SC} {x} --no-run -j 3" for x in SUITES.values()] + [GOLD])
+        test, up = "", True
+    elif kind == "warm-app":
+        build, test, vk = APP_BUILD, "", True
     elif kind == "engine-lib":
         build, test, vk = f"{APP} --lib --no-run -j 1", f"{APP} --lib --no-fail-fast", True
     elif kind == "goldens":
@@ -46,11 +63,19 @@ def job(ref, merge, group, preset):
     else:
         sys.exit(f"unknown preset: {preset}")
     name = re.sub(r"[^A-Za-z0-9_.-]", "-", preset)
-    return dict(name=name, ref=ref, merge=merge, group=group, build=build, test=test, upstream=up, vulkan=vk)
+    core = kind in SUITES or kind in ("goldens", "warm-core")
+    cache = ("core" if core else "app" if kind in ("app", "warm-app") else "") if CACHE else ""
+    if cache and INC:
+        cache += "inc"
+        name += "-inc"
+    return dict(cache=cache, save=kind.startswith("warm-"), incremental=INC, target="solidcore/target" if core else "target", name=name, ref=ref, merge=merge, group=group, build=build, test=test, upstream=up, vulkan=vk)
 
 
 if len(sys.argv) < 3:
     sys.exit(__doc__)
+INC = "--inc" in sys.argv      # incremental compilation, with its own saved build
+CACHE = INC or "--cache" in sys.argv or any(a.startswith("warm-") for a in sys.argv)
+sys.argv = [a for a in sys.argv if a not in ("--inc", "--cache")]
 group, _, base = sys.argv[1].partition("+")
 sha = group
 if not re.fullmatch("[0-9a-f]{40}", group):
@@ -60,4 +85,4 @@ if base and not re.fullmatch("[0-9a-f]{40}", base):
     sys.exit("the base must be a full commit hash")
 print(group, sha)
 with open("jobs.json", "w") as f:
-    json.dump([job(sha, base, group, p) for p in sys.argv[2:]], f, indent=1)
+    json.dump([job(sha, base, ("cached-" if CACHE else "") + group, p) for p in sys.argv[2:]], f, indent=1)

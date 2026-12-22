@@ -80,6 +80,21 @@ jobs:
           git -C upstream remote add origin "$UPSTREAM_REPO"
           git -C upstream fetch -q --depth 1 origin "$UPSTREAM_COMMIT" || git -C upstream fetch -q origin
           git -C upstream checkout -q --detach "$UPSTREAM_COMMIT"
+      - name: Restore the saved build
+        if: matrix.job.cache && !matrix.job.save
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src/${{ matrix.job.target }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ matrix.job.cache }}-none
+          restore-keys: ${{ matrix.job.cache }}-
+      - name: Mark what changed since it was saved
+        if: matrix.job.cache && !matrix.job.save
+        working-directory: src
+        run: bash "$GITHUB_WORKSPACE/lab/fresh.sh" "${{ matrix.job.target }}"
       - name: Graphics driver for app tests
         if: matrix.job.vulkan
         run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends mesa-vulkan-drivers libvulkan1
@@ -88,7 +103,22 @@ jobs:
         env:
           BUILD: ${{ matrix.job.build }}
           TEST: ${{ matrix.job.test }}
+          CARGO_INCREMENTAL: ${{ matrix.job.incremental && '1' || '0' }}
         run: bash "$GITHUB_WORKSPACE/lab/run.sh"
+      - name: Pack the build
+        if: matrix.job.save
+        working-directory: src
+        run: bash "$GITHUB_WORKSPACE/lab/pack.sh" "${{ matrix.job.target }}"
+      - name: Save the build
+        if: matrix.job.save
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src/${{ matrix.job.target }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ matrix.job.cache }}-${{ matrix.job.ref }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
