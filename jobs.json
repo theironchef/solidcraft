@@ -1,16 +1,16 @@
 [
  {
-  "cache": "app",
-  "save": true,
-  "incremental": false,
-  "target": "target",
-  "name": "warm-app",
-  "ref": "a48f9c97b7d003444c2c71e7418c054541e066ca",
+  "cache": "coreinc",
+  "save": false,
+  "incremental": true,
+  "target": "solidcore/target",
+  "name": "kernel-lib-inc",
+  "ref": "b26b4a4a0448cf9b7426fdccb2568a1e3230c89a",
   "merge": "",
-  "group": "cached-a48f9c97b7d003444c2c71e7418c054541e066ca",
-  "build": "cargo test --profile ci -p solidcraft-cli -p solidcraft-engine --bin solidcraft-cli --test integration --no-run -j 4",
-  "test": "",
-  "upstream": false,
-  "vulkan": true
+  "group": "cached-b26b4a4a0448cf9b7426fdccb2568a1e3230c89a",
+  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-run -j 4",
+  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-fail-fast",
+  "upstream": true,
+  "vulkan": false
  }
 ]
