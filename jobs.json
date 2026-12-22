@@ -1,22 +1,12 @@
 [
  {
   "name": "rows-29854",
-  "ref": "09de8fd4293fe1ef3b8fe8fcb79d2d541c092515",
+  "ref": "820addfabbaa7400f8c7926f6f6b0342fae53efe",
   "merge": "",
-  "group": "claude/project-thread-uxfn7u",
+  "group": "820addfabbaa7400f8c7926f6f6b0342fae53efe",
   "build": "cargo build --profile ci -p solidcraft-cli -j 2",
   "test": "cp target/ci/solidcraft-cli $OUT/; bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/29854",
   "upstream": false,
-  "vulkan": false
- },
- {
-  "name": "goldens",
-  "ref": "09de8fd4293fe1ef3b8fe8fcb79d2d541c092515",
-  "merge": "",
-  "group": "claude/project-thread-uxfn7u",
-  "build": "cd solidcore && cargo build --profile goldens -p goldens -j 3",
-  "test": "cd solidcore && mkdir head && cp crates/goldens/expected/known_failing.json head/ && rc=0; bin/goldens/goldens --all --bless --soundness --goldens-dir head --jobs 0 --no-report || rc=$?; cp -r head $OUT/; exit $rc",
-  "upstream": true,
   "vulkan": false
  }
 ]
