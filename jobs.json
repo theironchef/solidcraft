@@ -1,62 +1,12 @@
 [
  {
-  "name": "blend-lib",
-  "ref": "768f95be0d5cb3095cc0ca9db4eacfbf3c234c13",
-  "merge": "",
-  "group": "claude/project-thread-e4jhk7",
-  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-blend --lib --no-run -j 3",
-  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-blend --lib --no-fail-fast",
-  "upstream": true,
-  "vulkan": false
- },
- {
-  "name": "kernel-lib",
-  "ref": "768f95be0d5cb3095cc0ca9db4eacfbf3c234c13",
-  "merge": "",
-  "group": "claude/project-thread-e4jhk7",
-  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-run -j 3",
-  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-kernel --lib --no-fail-fast",
-  "upstream": true,
-  "vulkan": false
- },
- {
-  "name": "ops",
-  "ref": "768f95be0d5cb3095cc0ca9db4eacfbf3c234c13",
-  "merge": "",
-  "group": "claude/project-thread-e4jhk7",
-  "build": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-ops --no-run -j 3",
-  "test": "cargo test --manifest-path solidcore/Cargo.toml --profile goldens -p solidcore-ops --no-fail-fast",
-  "upstream": true,
-  "vulkan": false
- },
- {
   "name": "goldens",
-  "ref": "768f95be0d5cb3095cc0ca9db4eacfbf3c234c13",
+  "ref": "849ca61b8394243ab1463e0995c994a421a4f7fb",
   "merge": "",
-  "group": "claude/project-thread-e4jhk7",
+  "group": "849ca61b8394243ab1463e0995c994a421a4f7fb",
   "build": "cd solidcore && cargo build --profile goldens -p goldens -j 3",
   "test": "cd solidcore && mkdir head && cp crates/goldens/expected/known_failing.json head/ && rc=0; bin/goldens/goldens --all --bless --soundness --goldens-dir head --jobs 0 --no-report || rc=$?; cp -r head $OUT/; exit $rc",
   "upstream": true,
-  "vulkan": false
- },
- {
-  "name": "solidcore-release",
-  "ref": "768f95be0d5cb3095cc0ca9db4eacfbf3c234c13",
-  "merge": "",
-  "group": "claude/project-thread-e4jhk7",
-  "build": "cargo test --manifest-path solidcore/Cargo.toml --release -p solidcore --no-run -j 2",
-  "test": "cargo test --manifest-path solidcore/Cargo.toml --release -p solidcore --no-fail-fast",
-  "upstream": true,
-  "vulkan": false
- },
- {
-  "name": "rows-32350",
-  "ref": "768f95be0d5cb3095cc0ca9db4eacfbf3c234c13",
-  "merge": "",
-  "group": "claude/project-thread-e4jhk7",
-  "build": "cargo build --profile ci -p solidcraft-cli -j 4",
-  "test": "strip -o $OUT/solidcraft-cli target/ci/solidcraft-cli; bash $GITHUB_WORKSPACE/lab/rows.sh $GITHUB_WORKSPACE/lab/scripts/32350",
-  "upstream": false,
   "vulkan": false
  }
 ]
