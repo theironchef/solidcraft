@@ -2,6 +2,7 @@
 # This branch shares no history with main, so it can't be merged or become part of a pull request.
 # To start a run: edit jobs.json (the ref and the commands) and push.
 name: Fork build
+run-name: "${{ github.event.head_commit.message }}"
 
 on:
   push:
