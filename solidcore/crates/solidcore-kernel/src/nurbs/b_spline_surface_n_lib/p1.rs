@@ -1739,8 +1739,9 @@ impl BSplineSurface {
     /// `new_u_or_v_param` by extending the boundary span polynomially
     /// (`ExpandBoundarySpan`, `N_SrfExtendByParamDist` with `NL_CMAX`); nothing
     /// happens for a parameter inside the domain. The control point and knot counts
-    /// do not change. Where the extension leaves its extra knot in, a span that is straight in
-    /// that direction is continued by itself ([`continue_straight_span`], not upstream).
+    /// do not change. Where the extension fails or leaves its extra knot in, a span that is
+    /// straight in that direction is continued by itself ([`continue_straight_span`], not
+    /// upstream).
     ///
     /// # Errors
     ///
@@ -1771,26 +1772,27 @@ impl BSplineSurface {
         };
 
         // pass the call along
-        let mut sur_q =
+        let extended =
             extend_by_param_dist(sur_p, new_u_or_v_param, dflg, end, ExtendContinuity::Cmax)
-                .map_err(SolidError::nurbs_routine(OP))?;
+                .map_err(SolidError::nurbs_routine(OP));
 
         // verify that surP is the same size as surQ
         let sized_as_p = |q: &Surface| {
             sur_p.n() == q.n() && sur_p.m() == q.m() && sur_p.r() == q.r() && sur_p.s() == q.s()
         };
-        let mut same_size = sized_as_p(&sur_q);
-        if !same_size {
+        let (sur_q, same_size) = match extended {
+            Ok(q) if sized_as_p(&q) => (q, true),
             // Not upstream (solidcraft#32348): on a large part, or one far from the origin, the
-            // rounding of the control points alone keeps the old end knot in. A straight span
-            // needs no knot to continue.
-            if let Some(straight) = continue_straight_span(sur_p, new_u_or_v_param, dflg, end)
+            // rounding of the control points alone keeps the old end knot in, and a start one
+            // step of the parameter away rounds onto it. A straight span needs no knot to
+            // continue.
+            other => match continue_straight_span(sur_p, new_u_or_v_param, dflg, end)
                 .map_err(SolidError::nurbs_routine(OP))?
             {
-                same_size = sized_as_p(&straight);
-                sur_q = straight;
-            }
-        }
+                Some(straight) => (straight, true),
+                None => (other?, false),
+            },
+        };
 
         let rtn = if same_size {
             // copy surQ values into surP
