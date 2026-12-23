@@ -1,0 +1,47 @@
+{
+ "commands": [
+  {
+   "command": "solid.torus",
+   "params": {
+    "major": 30,
+    "minor": 8,
+    "center": [
+     0,
+     0,
+     0
+    ],
+    "operation": "new",
+    "body_name": "P"
+   }
+  },
+  {
+   "command": "solid.torus",
+   "params": {
+    "major": 33,
+    "minor": 6,
+    "center": [
+     0,
+     0,
+     4
+    ],
+    "operation": "join",
+    "targets": [
+     "P"
+    ]
+   }
+  },
+  {
+   "command": "solid.fillet",
+   "params": {
+    "edges": [
+     [
+      37.97399624530516,
+      0,
+      0.6445028160211281
+     ]
+    ],
+    "radius": 0.5
+   }
+  }
+ ]
+}
