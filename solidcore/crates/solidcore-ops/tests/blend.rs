@@ -18036,6 +18036,79 @@ fn delete_fillet_chain_takes_separate_rounds_off_together() {
     assert!(rel(v, want) < 1e-9, "{v} {want}");
 }
 
+/// #32348: the eight rounds along the top of a 60 x 40 x 25 block with upright rounds of 4 come
+/// off together at 1000 times the size, turned, and 100 m from the origin, as they do on the
+/// block as it is. The upright rounds are lengthened to the top for it, which was refused where
+/// the rounding of the coordinates passed the extension's own tolerance.
+///
+/// Expected: the block with its upright rounds alone, `(60 * 40 - (4 - pi) 4^2) 25`, with its
+/// ten faces, 24 edges and 16 vertices.
+#[test]
+fn delete_fillet_chain_takes_a_rim_off_a_large_or_far_block() {
+    all_fixes();
+    let straight = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    // a turned frame, exact in thirds
+    let turned = [[2.0, -1.0, 2.0], [2.0, 2.0, -1.0], [-1.0, 2.0, 2.0]].map(|r| r.map(|x| x / 3.0));
+    let half = 0.5_f64.sqrt();
+    for (size, axes, at) in [
+        (1.0, straight, [0.0; 3]),
+        (1.0, straight, [100_000.0, -200_000.0, 50_000.0]),
+        (1000.0, turned, [0.0; 3]),
+    ] {
+        let place = |p: [f64; 3]| {
+            let on = |i: usize| -> f64 { (0..3).map(|k| p[k] * size * axes[k][i]).sum() };
+            [0, 1, 2].map(|i| at[i] + on(i))
+        };
+        let b = make_box([0.0; 3], [60.0, 40.0, 25.0].map(|x| x * size)).unwrap();
+        let [x, y, z] = axes.map(|[x, y, z]| [x, y, z, 0.0]);
+        b.transform(&[x, y, z, [at[0], at[1], at[2], 1.0]]).unwrap();
+        let round = |points: &[[f64; 3]], r: f64| {
+            let edges: Vec<_> = points.iter().map(|&p| nearest_edge(&b, place(p))).collect();
+            let radii = vec![r * size; edges.len()];
+            blend(&b, Blend::Round, &edges, &radii, &[], Corners::Filled).unwrap();
+        };
+        // around the top, the middles of the sides and of the corners' arcs, `d` in from the
+        // sharp block's sides
+        let around = |d: f64, z: f64| {
+            let c = 4.0 - (4.0 - d) * half;
+            [
+                [30.0, d, z],
+                [30.0, 40.0 - d, z],
+                [d, 20.0, z],
+                [60.0 - d, 20.0, z],
+                [c, c, z],
+                [c, 40.0 - c, z],
+                [60.0 - c, c, z],
+                [60.0 - c, 40.0 - c, z],
+            ]
+        };
+        let corners = [[0.0, 0.0], [60.0, 0.0], [0.0, 40.0], [60.0, 40.0]];
+        round(&corners.map(|[x, y]| [x, y, 12.5]), 4.0);
+        round(&around(0.0, 25.0), 2.0);
+
+        let order = b.own_order();
+        let in_round = 2.0 * (1.0 - half);
+        let rim = around(in_round, 25.0 - in_round).map(|p| {
+            let face = b.face_at(&order, place(p), 1e-3 * size).unwrap();
+            face.expect("a round of the rim")
+        });
+        let removed = blend::delete_fillet_chain(&b, &order, &rim);
+        assert!(removed.is_ok(), "size {size} at {at:?}: {removed:?}");
+        let removed = removed.unwrap().expect("a removable rim");
+        let (back, _) = Body::from_record(&removed.record, true).unwrap();
+        let report = back.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "size {size} at {at:?}: {}", report.text);
+        assert_eq!(
+            back.counts().unwrap(),
+            [10, 24, 16],
+            "size {size} at {at:?}"
+        );
+        let want = (60.0 * 40.0 - (4.0 - PI) * 16.0) * 25.0;
+        let v = back.volume(1e-10).unwrap() / (size * size * size);
+        assert!(rel(v, want) < 1e-9, "size {size} at {at:?}: {v} {want}");
+    }
+}
+
 /// Three rounds of one radius meeting at a cube's corner, their corner a ball's patch, taken
 /// off together: each round's sharp edge runs on to the third face, where the three meet, and
 /// the corner's three vertices close to that point. The cube comes back, 8000, with its 6 faces

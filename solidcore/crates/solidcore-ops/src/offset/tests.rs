@@ -1,7 +1,7 @@
 //! Shells, face offsets, thickening and sheet offsets against closed forms (the cases of
 //! SolidCraft's `core/offset_tests.rs`, on record face indices through the body's `Order`).
 
-use std::f64::consts::{FRAC_1_SQRT_2, PI};
+use std::f64::consts::PI;
 
 use solidcore::geom::extent3d::Extent3d;
 use solidcore::geom::vector3d::Point3;
@@ -17908,6 +17908,8 @@ fn shell_with_both_upright_and_top_rounds_thinner_than_the_wall() {
 /// rounds could not be lengthened there once the top ones were off the cavity's copy.
 #[test]
 fn shell_with_two_sets_of_thin_rounds_on_a_large_turned_or_far_block() {
+    use std::f64::consts::FRAC_1_SQRT_2;
+
     all_fixes();
     let straight = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     // a turned frame, exact in thirds

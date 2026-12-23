@@ -503,9 +503,13 @@ pub fn continue_straight_span(
         return Ok(None);
     }
     for (c, inside) in last.iter_mut().zip(beside.iter()) {
-        // equal weights stay as they are, free of the rounding of `1 + ratio`
-        let w = c.w + ratio * (c.w - inside.w);
-        if !(WEIGHT_MIN..=WEIGHT_MAX).contains(&w) {
+        // a polynomial net's points all carry the mark `NOW` for a weight
+        let w = if c.w == NOW {
+            NOW
+        } else {
+            c.w + ratio * (c.w - inside.w)
+        };
+        if w != NOW && !(WEIGHT_MIN..=WEIGHT_MAX).contains(&w) {
             return Ok(None);
         }
         *c = CPoint::new(
@@ -1740,6 +1744,59 @@ mod tests {
                     assert!((p0 - p1).length() < 1e-5, "{cont:?} {dir:?} {end:?}");
                 }
             }
+        }
+    }
+
+    /// A span that is straight across `dir` runs on by moving its end row alone: the counts and
+    /// the rows inside stay, polynomial or rational. A curved direction is left alone, and so is
+    /// a parameter that is not past the end.
+    #[test]
+    fn a_straight_span_continues_by_its_end_row() {
+        let row = |y: f64, w: f64| -> Vec<CPoint> {
+            [0.0, 1.0, 3.0]
+                .iter()
+                .map(|&x| match w {
+                    NOW => CPoint::new(x, y, x * y, NOW),
+                    w => CPoint::new(x * w, y * w, x * y * w, w),
+                })
+                .collect()
+        };
+        for w in [NOW, 1.0, 0.5] {
+            // two spans along u, straight; one quadratic along v
+            let net = vec![row(0.0, w), row(2.0, w), row(3.0, w)];
+            let u = vec![0.0, 0.0, 1.0, 2.0, 2.0];
+            let s = Surface::new(net, 1, 2, u, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
+            for (par, end, at, y) in [
+                (-0.5, CurveEnd::Start, 0, -1.0),
+                (4.0, CurveEnd::End, 2, 5.0),
+            ] {
+                for (dir, sur) in [
+                    (Direction::U, s.clone()),
+                    (Direction::V, reorient(s.clone(), false)),
+                ] {
+                    let e = continue_straight_span(&sur, par, dir, end)
+                        .unwrap()
+                        .unwrap();
+                    let e = reorient(e, dir == Direction::U);
+                    assert_eq!(e.is_rational(), w != NOW);
+                    let (got, was) = (e.cpts(), s.cpts());
+                    assert_eq!(got.len(), was.len());
+                    for (i, (row_is, row_was)) in got.iter().zip(&was).enumerate() {
+                        let want = if i == at { &row(y, w) } else { row_was };
+                        assert_eq!(row_is, want, "weight {w}, {dir:?}, row {i}");
+                    }
+                    let b = e.parameter_bounds();
+                    let want = if end == CurveEnd::Start {
+                        [par, 2.0]
+                    } else {
+                        [0.0, par]
+                    };
+                    assert_eq!([b.ul, b.ur], want);
+                }
+            }
+            let none = |par, dir, end| continue_straight_span(&s, par, dir, end).unwrap().is_none();
+            assert!(none(2.0, Direction::V, CurveEnd::End), "curved");
+            assert!(none(1.5, Direction::U, CurveEnd::End), "inside");
         }
     }
 
