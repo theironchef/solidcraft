@@ -130,7 +130,8 @@ use crate::nurbs::math::{
 };
 use crate::nurbs::srf_adv::p1::eval_pt_derivs_unbounded;
 use crate::nurbs::srf_adv::p3::{
-    create_swung_srf, create_trans_sweep_srf, extend_by_param_dist, ExtendContinuity,
+    continue_straight_span, create_swung_srf, create_trans_sweep_srf, extend_by_param_dist,
+    ExtendContinuity,
 };
 use crate::nurbs::srf_adv::p4::create_coons_srf as bilinear_coons_srf;
 use crate::nurbs::srf_adv::p6::{
@@ -1738,7 +1739,8 @@ impl BSplineSurface {
     /// `new_u_or_v_param` by extending the boundary span polynomially
     /// (`ExpandBoundarySpan`, `N_SrfExtendByParamDist` with `NL_CMAX`); nothing
     /// happens for a parameter inside the domain. The control point and knot counts
-    /// do not change.
+    /// do not change. Where the extension leaves its extra knot in, a span that is straight in
+    /// that direction is continued by itself ([`continue_straight_span`], not upstream).
     ///
     /// # Errors
     ///
@@ -1769,15 +1771,26 @@ impl BSplineSurface {
         };
 
         // pass the call along
-        let sur_q =
+        let mut sur_q =
             extend_by_param_dist(sur_p, new_u_or_v_param, dflg, end, ExtendContinuity::Cmax)
                 .map_err(SolidError::nurbs_routine(OP))?;
 
         // verify that surP is the same size as surQ
-        let same_size = sur_p.n() == sur_q.n()
-            && sur_p.m() == sur_q.m()
-            && sur_p.r() == sur_q.r()
-            && sur_p.s() == sur_q.s();
+        let sized_as_p = |q: &Surface| {
+            sur_p.n() == q.n() && sur_p.m() == q.m() && sur_p.r() == q.r() && sur_p.s() == q.s()
+        };
+        let mut same_size = sized_as_p(&sur_q);
+        if !same_size {
+            // Not upstream (solidcraft#32348): on a large part, or one far from the origin, the
+            // rounding of the control points alone keeps the old end knot in. A straight span
+            // needs no knot to continue.
+            if let Some(straight) = continue_straight_span(sur_p, new_u_or_v_param, dflg, end)
+                .map_err(SolidError::nurbs_routine(OP))?
+            {
+                same_size = sized_as_p(&straight);
+                sur_q = straight;
+            }
+        }
 
         let rtn = if same_size {
             // copy surQ values into surP
@@ -1957,6 +1970,63 @@ mod tests {
         )
         .unwrap();
         BSplineSurface::from_nurb(sur, false)
+    }
+
+    /// A quarter cylinder, 25 long and 4 in radius times `size`, about an axis that leans and
+    /// stands off the origin: as a round of a turned part is stored.
+    fn leaning_quarter_cylinder(size: f64) -> BSplineSurface {
+        // axes of a turned frame, exact in thirds
+        let [x, y, z] = [[2.0, -1.0, 2.0], [2.0, 2.0, -1.0], [-1.0, 2.0, 2.0]]
+            .map(|[a, b, c]| Vec3::new(a / 3.0, b / 3.0, c / 3.0));
+        let w = 0.5_f64.sqrt();
+        let net = [(4.0, 0.0, NOW), (4.0, 4.0, w), (0.0, 4.0, NOW)]
+            .map(|(a, b, w)| {
+                [0.0, 25.0]
+                    .map(|h| {
+                        let p = (x * (a + 56.0) + y * (b + 36.0) + z * h) * size;
+                        CPoint::new(p.x * w, p.y * w, p.z * w, w)
+                    })
+                    .to_vec()
+            })
+            .to_vec();
+        let (u, v) = ([0.0, 0.0, 0.0, 1.0, 1.0, 1.0], [0.25, 0.25, 0.75, 0.75]);
+        BSplineSurface::from_nurb(Surface::new(net, 2, 1, u.into(), v.into()).unwrap(), false)
+    }
+
+    /// #32348: the rulings of a cylinder continue past either end, by one step of the parameter
+    /// or by half their length, on a part of any size. At 1000 times the size, the rounding of
+    /// the coordinates alone kept the extension's extra knot in, and it was refused.
+    #[test]
+    fn a_large_cylinder_grows_along_its_rulings() {
+        for size in [0.01, 1.0, 1000.0, 100_000.0] {
+            let old = leaning_quarter_cylinder(size);
+            for to in [
+                0.0,
+                0.25_f64.next_down(),
+                0.75_f64.next_up(),
+                0.75 + 1e-9,
+                1.0,
+            ] {
+                let mut grown = leaning_quarter_cylinder(size);
+                let r = grown.expand_boundary_span(to, SurfParamType::V);
+                assert!(r.is_ok(), "size {size}, to {to}: {r:?}");
+                let (was, is) = (old.gw_nurb().unwrap(), grown.gw_nurb().unwrap());
+                assert_eq!((is.n(), is.m()), (was.n(), was.m()), "size {size}, to {to}");
+                let ends = grown.natural_uv_domain().v_interval();
+                let want = if to < 0.25 { [to, 0.75] } else { [0.25, to] };
+                assert_eq!([ends.min(), ends.max()], want, "size {size}");
+                // each point stays at its parameters, and a ruling runs on straight
+                for u in [0.0, 0.3, 1.0] {
+                    let on = |s: &Surface, v| s.eval(u, v, Side::Left, Side::Left).unwrap();
+                    let (foot, head) = (on(was, 0.25), on(was, 0.75));
+                    for v in [want[0], 0.25, 0.6, 0.75, want[1]] {
+                        let exact = foot + (head - foot) * ((v - 0.25) / 0.5);
+                        let off = (on(is, v) - exact).length();
+                        assert!(off <= 1e-13 * 100.0 * size, "size {size}, {u} {v}: {off}");
+                    }
+                }
+            }
+        }
     }
 
     /// A bicubic Coons patch given no derivative curves names them as missing: the

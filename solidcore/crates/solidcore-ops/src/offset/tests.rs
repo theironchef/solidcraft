@@ -1,7 +1,7 @@
 //! Shells, face offsets, thickening and sheet offsets against closed forms (the cases of
 //! SolidCraft's `core/offset_tests.rs`, on record face indices through the body's `Order`).
 
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 use solidcore::geom::extent3d::Extent3d;
 use solidcore::geom::vector3d::Point3;
@@ -17822,6 +17822,66 @@ fn shell_with_both_upright_and_top_rounds_thinner_than_the_wall() {
         assert!(
             (got - want).abs() < 1e-7 * want,
             "wall {wall}: volume {got} vs {want}"
+        );
+    }
+}
+
+/// #32348: the block of [`shell_with_both_upright_and_top_rounds_thinner_than_the_wall`] turned
+/// at 1000 times the size, turned 30 m from the origin and straight 100 m from it. Its upright
+/// rounds could not be lengthened there once the top ones were off the cavity's copy.
+#[test]
+fn shell_with_two_sets_of_thin_rounds_on_a_large_turned_or_far_block() {
+    all_fixes();
+    let straight = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    // a turned frame, exact in thirds
+    let turned = [[2.0, -1.0, 2.0], [2.0, 2.0, -1.0], [-1.0, 2.0, 2.0]].map(|r| r.map(|x| x / 3.0));
+    for (size, axes, at) in [
+        (1000.0, turned, [0.0; 3]),
+        (1000.0, turned, [1e6, -2e6, 5e5]),
+        (1.0, turned, [30_000.0, -60_000.0, 15_000.0]),
+        (1.0, straight, [100_000.0, -200_000.0, 50_000.0]),
+        (0.01, turned, [0.0; 3]),
+    ] {
+        let place = |p: [f64; 3]| {
+            let on = |i: usize| -> f64 { (0..3).map(|k| p[k] * size * axes[k][i]).sum() };
+            [0, 1, 2].map(|i| at[i] + on(i))
+        };
+        let b = make_box([0.0; 3], [60.0, 40.0, 25.0].map(|x| x * size)).unwrap();
+        let [x, y, z] = axes.map(|[x, y, z]| [x, y, z, 0.0]);
+        b.transform(&[x, y, z, [at[0], at[1], at[2], 1.0]]).unwrap();
+        let round = |edges: &[[f64; 3]], r: f64| {
+            let picks: Vec<_> = edges.iter().map(|&p| place(p)).collect();
+            let edges = crate::pick::edges(&b, &picks, 0.01 * size)
+                .unwrap()
+                .unwrap();
+            let radii = vec![r * size; edges.len()];
+            blend(&b, Blend::Round, &edges, &radii, &[], Corners::Filled).unwrap();
+        };
+        let corners = [[0.0, 0.0], [60.0, 0.0], [0.0, 40.0], [60.0, 40.0]];
+        round(&corners.map(|[x, y]| [x, y, 12.5]), 4.0);
+        // the middles of the four sides, and of the arcs over the four upright rounds
+        let in_arc = 4.0 * (1.0 - FRAC_1_SQRT_2);
+        let arcs = corners.map(|[x, y]| {
+            let inside = |c: f64| if c > 0.0 { c - in_arc } else { in_arc };
+            [inside(x), inside(y), 25.0]
+        });
+        let sides = [[30.0, 0.0], [30.0, 40.0], [0.0, 20.0], [60.0, 20.0]];
+        round(&[sides.map(|[x, y]| [x, y, 25.0]), arcs].concat(), 2.0);
+
+        let o = order(&b);
+        let bottom = b.face_at(&o, place([30.0, 20.0, 0.0]), 0.01 * size);
+        let bottom = bottom.unwrap().unwrap();
+        let shelled = shell_with(&b, &o, &[bottom], -6.0 * size, Contract::Closed);
+        assert!(shelled.is_ok(), "size {size} at {at:?}: {shelled:?}");
+        let report = b.check(crate::CheckLevel::All).unwrap();
+        assert_eq!(report.failures, 0, "size {size} at {at:?}: {}", report.text);
+        assert_eq!(b.counts().unwrap(), [23, 52, 32], "size {size} at {at:?}");
+        // the rounded block's 57728 + 1648 pi / 3 + 4 pi^2 less the 48 x 28 x 19 cavity
+        let want = 32_192.0 + 1648.0 / 3.0 * PI + 4.0 * PI * PI;
+        let got = volume(&b) / (size * size * size);
+        assert!(
+            (got - want).abs() < 1e-8 * want,
+            "size {size} at {at:?}: volume {got} vs {want}"
         );
     }
 }

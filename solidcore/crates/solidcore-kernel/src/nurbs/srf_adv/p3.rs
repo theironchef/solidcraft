@@ -459,6 +459,71 @@ pub fn extend_by_param_dist(
     )
 }
 
+/// Continues the boundary span of `sur` in direction `dir` at `end` to the parameter `par`
+/// where the surface is straight in that direction (degree 1): not upstream (solidcraft#32348).
+///
+/// On its last span a surface of degree 1 is linear in homogeneous space, so moving the end row
+/// along the line through the two last rows, and the end knot to `par`, keeps every point and
+/// parameter of the span and takes no knot in or out. [`extend_by_param_dist`] adds a span and
+/// removes the old end knot again if that moves the surface by at most [`MODEL_TOL`] over its
+/// size: under the rounding of the control points once they are tens of thousands of units from
+/// the origin (`size * EPSILON` against `MODEL_TOL / size`), whatever the length of the extension.
+///
+/// `None` where the direction has another degree, `par` is not past that end, or the end row's
+/// weights would leave `[WEIGHT_MIN, WEIGHT_MAX]`.
+///
+/// # Errors
+///
+/// Those of building the surface.
+pub fn continue_straight_span(
+    sur: &Surface,
+    par: f64,
+    dir: Direction,
+    end: CurveEnd,
+) -> Result<Option<Surface>> {
+    let udir = dir == Direction::U;
+    let a = reorient(sur.clone(), udir);
+    let idx = a.indices();
+    if idx.p != 1 {
+        return Ok(None);
+    }
+    let (mut rows, mut knots) = (a.cpts(), a.u_knots().to_vec());
+    // the end row and the one beside it, with the end knot, its copy and the span's other knot
+    if end == CurveEnd::End {
+        rows.reverse();
+        knots.reverse();
+    }
+    let ([last, beside, ..], [end_knot, copy, inner, ..]) =
+        (rows.as_mut_slice(), knots.as_mut_slice())
+    else {
+        return Ok(None);
+    };
+    let ratio = (par - *end_knot) / (*end_knot - *inner);
+    if !(ratio.is_finite() && ratio > 0.0) {
+        return Ok(None);
+    }
+    for (c, inside) in last.iter_mut().zip(beside.iter()) {
+        // equal weights stay as they are, free of the rounding of `1 + ratio`
+        let w = c.w + ratio * (c.w - inside.w);
+        if !(WEIGHT_MIN..=WEIGHT_MAX).contains(&w) {
+            return Ok(None);
+        }
+        *c = CPoint::new(
+            c.x + ratio * (c.x - inside.x),
+            c.y + ratio * (c.y - inside.y),
+            c.z + ratio * (c.z - inside.z),
+            w,
+        );
+    }
+    (*end_knot, *copy) = (par, par);
+    if end == CurveEnd::End {
+        rows.reverse();
+        knots.reverse();
+    }
+    let grown = Surface::new(rows, idx.p, idx.q, knots, a.v_knots().to_vec())?;
+    Ok(Some(reorient(grown, udir)))
+}
+
 #[allow(clippy::too_many_lines)]
 fn extend_rec(
     sur: &Surface,

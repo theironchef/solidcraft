@@ -1,0 +1,1 @@
+blend: a round on a large part, or one far from the origin, is removed with its straight neighbours lengthened as on a small one (#32348)

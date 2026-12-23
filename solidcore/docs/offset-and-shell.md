@@ -937,6 +937,14 @@ replacement cannot be constructed, the cavity uses the original source.
 After a replacement, the offset mates across the collapsed support rounds as
 usual.
 
+Taking the rim off lengthens the support cylinders to the cap's plane
+(`BSplineSurface::expand_boundary_span`). The general extension joins a span on
+and takes the old end knot out again where that moves the surface by at most a
+tolerance over its size. On coordinates in the tens of thousands their rounding
+alone is more, and the knot stays in. A cylinder is straight along its axis, so
+`continue_straight_span` moves the end row along each ruling instead, which
+takes no knot in or out and keeps every point at its parameters.
+
 In the section plane, take the rolling circle's centre as the origin. Its two
 support lines have unit outward normals n₀ and n₁ and stand at distance r.
 A unit normal n along the arc is a nonnegative combination αn₀ + βn₁, with
