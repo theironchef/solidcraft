@@ -5428,13 +5428,14 @@ fn a_variable_round_of_a_notch_smaller_than_itself_is_the_constant_round() {
     use solidcore_ops::affine::{apply_point, rotation};
     use solidcore_ops::session::certifying;
     use solidcore_ops::{boolean::boolean, fillet_variable_chains_from, BooleanOp};
+    // (how far the cutter stands out of the top, the scale, the place, the radii along the
+    // edges, certified or not)
+    type Row<'a> = (f64, f64, Option<[[f64; 4]; 4]>, &'a [f64], bool);
     all_fixes();
     let mut far = rotation([0.0; 3], [0.0, 0.0, 1.0], 0.0).unwrap();
     far[3] = [9000.0, -7000.0, 4000.0, 1.0];
     let turned = rotation([3.0, 5.0, 7.0], [0.6, 0.0, 0.8], 0.7).unwrap();
-    // (how far the cutter stands out of the top, the scale, the place, the radii along the
-    // edges, certified or not)
-    let rows: [(f64, f64, Option<[[f64; 4]; 4]>, &[f64], bool); 11] = [
+    let rows: [Row; 11] = [
         (0.0, 1.0, None, &[0.28, 0.28], false),
         (0.0, 1.0, None, &[0.28, 0.56, 0.28], false),
         (0.0, 1.0, None, &[2.5, 2.5], false),
@@ -5450,7 +5451,7 @@ fn a_variable_round_of_a_notch_smaller_than_itself_is_the_constant_round() {
     for (out, scale, place, radii, certified) in rows {
         let what = format!("out {out}, scale {scale}, {place:?}, {radii:?}, {certified}");
         let sized = |p: [f64; 3]| p.map(|c| c * scale);
-        let at = |p: [f64; 3]| place.map_or(sized(p), |map| apply_point(&map, sized(p)));
+        let at = |p: [f64; 3]| place.map_or_else(|| sized(p), |map| apply_point(&map, sized(p)));
         let picks = [[0.0, 17.6, 25.0], [-2.4, 18.8, 25.0], [2.4, 18.8, 25.0]];
         let placed = || {
             let block = make_box(sized([-30.0, -20.0, 0.0]), sized([60.0, 40.0, 25.0])).unwrap();

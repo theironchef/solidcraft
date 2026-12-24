@@ -233,7 +233,7 @@ impl FilletSolver {
         let mut along = self.trace_along;
         for (rail, (surface, flags)) in surfaces.iter().zip(along.iter_mut()).enumerate() {
             let own = surface.natural_uv_domain_if_built();
-            let mut reached = own.clone();
+            let mut reached = own;
             if traced {
                 self.setup_offset_extension(k, surface, &mut reached)?;
             } else {
