@@ -62,6 +62,7 @@ use crate::query::face::p1::linear_face_surface_box;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::topology::{edge, Brep, EdgeId, FaceId, FaceuseId};
+use std::collections::BTreeMap;
 
 /// The roll-over's angle (degrees): a face across an edge of the round's face tangent to it
 /// within this is one the round may roll onto (the solvers' tangency tolerance,
@@ -91,6 +92,36 @@ struct Side {
     /// past: each edge, a face past it (the face across it, or one reached from that across
     /// seams) and its turn (radians, [`crease_turn`]).
     creases: Vec<(EdgeId, FaceId, f64)>,
+}
+
+/// The turns found so far ([`crease_turn`]) of a body that is not edited while they are kept.
+/// An edge's turn is read from the edge and its two faces alone: not from the round's edge, its
+/// size, or the side it is looked at from. So one edge has one turn for every round.
+#[derive(Default)]
+struct Turns {
+    found: BTreeMap<EdgeId, Option<f64>>,
+    /// How often [`crease_turn`] was run.
+    #[cfg(test)]
+    measured: usize,
+}
+
+impl Turns {
+    /// The turn of `g`, measured the first time it is asked for.
+    ///
+    /// # Errors
+    /// Those of [`crease_turn`], which are not kept.
+    fn of(&mut self, k: &Kernel, b: &mut Brep, g: EdgeId) -> Result<Option<f64>> {
+        if let Some(&turn) = self.found.get(&g) {
+            return Ok(turn);
+        }
+        #[cfg(test)]
+        {
+            self.measured += 1;
+        }
+        let turn = crease_turn(k, b, g)?;
+        self.found.insert(g, turn);
+        Ok(turn)
+    }
 }
 
 impl Side {
@@ -219,9 +250,10 @@ fn crossings_and_roll(
         crate::topology::vertex::corner::xsect_tol_3d_of_brep(k, b),
         ROLL_TANGENCY_DEG,
     );
+    let mut turns = Turns::default();
     let mut sides = [
-        side_of(k, b, e, f0, budget_deg)?,
-        side_of(k, b, e, f1, budget_deg)?,
+        side_of(k, b, e, f0, budget_deg, &mut turns)?,
+        side_of(k, b, e, f1, budget_deg, &mut turns)?,
     ];
     if sides
         .iter()
@@ -427,6 +459,21 @@ fn crossings_off_junctions(
 /// # Errors
 /// Those of the topology queries and the tangency tests.
 pub fn may_cross_seams(k: &Kernel, b: &mut Brep, edges: &[EdgeId], radii: &[f64]) -> Result<bool> {
+    // rounds that share a face (every hole's rim on a plate's top) each look at all its edges
+    may_cross_seams_turning(k, b, edges, radii, &mut Turns::default())
+}
+
+/// [`may_cross_seams`], the edges' turns kept in `turns`.
+///
+/// # Errors
+/// As [`may_cross_seams`].
+fn may_cross_seams_turning(
+    k: &Kernel,
+    b: &mut Brep,
+    edges: &[EdgeId],
+    radii: &[f64],
+    turns: &mut Turns,
+) -> Result<bool> {
     if edges.len() != radii.len() {
         return Ok(false);
     }
@@ -440,7 +487,8 @@ pub fn may_cross_seams(k: &Kernel, b: &mut Brep, edges: &[EdgeId], radii: &[f64]
             ROLL_TANGENCY_DEG,
         );
         for f in edge::faces(b, e, None)? {
-            if !side_of(k, b, e, f, budget_deg)?.seams.is_empty() {
+            let side = side_of(k, b, e, f, budget_deg, turns)?;
+            if !side.seams.is_empty() {
                 return Ok(true);
             }
         }
@@ -537,13 +585,20 @@ pub fn split_at_contact_crossings(
 /// tangent to it within [`ROLL_TANGENCY_DEG`] or across a crease turning less than half the
 /// round's own turn at `e` ([`crease_turn`], recorded as creases), and, from those, the faces
 /// across seams tangent within `budget_deg`, recorded as seams.
-fn side_of(k: &Kernel, b: &mut Brep, e: EdgeId, face: FaceId, budget_deg: f64) -> Result<Side> {
+fn side_of(
+    k: &Kernel,
+    b: &mut Brep,
+    e: EdgeId,
+    face: FaceId,
+    budget_deg: f64,
+    turns: &mut Turns,
+) -> Result<Side> {
     let mut faces = vec![face];
     let mut steps = vec![0_u32];
     // a side's contact normal stays on its side of the plane halving the round's own turn
     // (where the ball touches both its faces its centre is on that plane): a face across a
     // crease turning half that or more holds no contact of this side
-    let half_own = crease_turn(k, b, e)?.map_or(0.0, |t| 0.5 * t);
+    let half_own = turns.of(k, b, e)?.map_or(0.0, |t| 0.5 * t);
     let mut creases = Vec::new();
     for g in crate::topology::face::p4::edges(b, face, None, false, None)? {
         if g == e {
@@ -554,7 +609,7 @@ fn side_of(k: &Kernel, b: &mut Brep, e: EdgeId, face: FaceId, budget_deg: f64) -
                 faces.push(beyond);
                 steps.push(1);
             }
-        } else if let Some((beyond, turn)) = crease_beyond(k, b, g, face)? {
+        } else if let Some((beyond, turn)) = crease_beyond(k, b, g, face, turns)? {
             if turn < half_own && !faces.contains(&beyond) {
                 faces.push(beyond);
                 steps.push(1);
@@ -610,8 +665,9 @@ fn crease_beyond(
     b: &mut Brep,
     g: EdgeId,
     face: FaceId,
+    turns: &mut Turns,
 ) -> Result<Option<(FaceId, f64)>> {
-    let Some(turn) = crease_turn(k, b, g)? else {
+    let Some(turn) = turns.of(k, b, g)? else {
         return Ok(None);
     };
     if turn >= core::f64::consts::FRAC_PI_2 {
@@ -940,6 +996,41 @@ fn solve3(rows: [Vec3; 3], rhs: [f64; 3]) -> Option<Point3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 40 x 40 x 10 plate with 4 x 4 holes r 2, every top rim to be rounded 0.5. The rims all
+    /// lie on the plate's top, so each round reads the turns of all 20 of its edges and of the 3
+    /// of its own hole's wall. Each edge's turn is measured once: the 4 sides of the top, and the
+    /// 16 holes' top rim, bottom rim and seam. It was measured for every round, (20 + 3) x 16 =
+    /// 368 times.
+    #[test]
+    fn rims_on_one_face_measure_each_edge_s_turn_once() {
+        use crate::primitive::api_primitives::{create_box, create_cylinder};
+        use crate::topology::vertex;
+        let mut k = Kernel::default();
+        let mut b = create_box(&mut k, Point3::ZERO, 40.0, 40.0, 10.0).unwrap();
+        for i in 0..4 {
+            for j in 0..4 {
+                let at = Point3::new(5.0 + 10.0 * f64::from(i), 5.0 + 10.0 * f64::from(j), -1.0);
+                let hole = create_cylinder(&mut k, at, 2.0, 12.0).unwrap();
+                b = crate::boolean::api_brep::boolean_difference(&mut k, b, hole).unwrap();
+            }
+        }
+        let rims: Vec<EdgeId> = b
+            .edge_list()
+            .to_vec()
+            .into_iter()
+            .filter(|&e| {
+                let [from, to] = b.edge(e).unwrap().vertices;
+                from == to && (vertex::point(&b, from).unwrap().z - 10.0).abs() < 1e-9
+            })
+            .collect();
+        assert_eq!(rims.len(), 16);
+        let mut turns = Turns::default();
+        let radii = vec![0.5; rims.len()];
+        assert!(!may_cross_seams_turning(&k, &mut b, &rims, &radii, &mut turns).unwrap());
+        assert_eq!(turns.measured, turns.found.len());
+        assert_eq!(turns.measured, 4 + 3 * 16);
+    }
 
     /// A face quadratic in U and linear in V with an interior V knot at 0.5, its 3 x 3 net flat
     /// at z = 0 but for the middle point at z = 2: it reaches z = 1 at (0.5, 0.5) (the quadratic
