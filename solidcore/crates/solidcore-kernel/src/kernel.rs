@@ -908,6 +908,11 @@ pub struct Caches {
     /// false; clearing it changes no result, only speed. A [`RefCell`] and not shared: it
     /// is of the B-reps this kernel is working on. Typed by that layer, as [`Self::layer_memo`].
     pub(crate) face_outline_memo: RefCell<Option<Box<dyn std::any::Any + Send>>>,
+    /// Not upstream (tangency-labs/solidcraft#35333): what the surfaces of the faces are that a
+    /// boolean checked for hairline strips (`boolean::face_shapes::FaceShapes`), in a slot of its
+    /// own as [`Self::face_outline_memo`]. Off when [`Kernel::memoize_curve_caches`] is false;
+    /// clearing it changes no result, only speed.
+    pub(crate) face_shapes_memo: RefCell<Option<Box<dyn std::any::Any + Send>>>,
     /// Not upstream (#33805): a memo a higher layer keeps through the kernel, typed by that
     /// layer (the offset's sampled nets, `offset::construction::sheets::SampledNetMemo`, which
     /// this base layer cannot name). Clearing it changes no result, only speed.
@@ -1040,6 +1045,7 @@ impl Default for Caches {
             uv_drop_memo: Arc::default(),
             face_box_memo: Arc::default(),
             face_outline_memo: RefCell::default(),
+            face_shapes_memo: RefCell::default(),
             layer_memo: Arc::default(),
             prove_lazy_trim_raise: true,
             sample_long_trim_raise: false,
@@ -1265,6 +1271,7 @@ pub struct WorkCounters {
     split_face_classifications: Cell<u64>,
     split_face_definitions: Cell<u64>,
     strip_face_pairs: Cell<u64>,
+    strip_surface_reads: Cell<u64>,
     fillet_split_face_classifications: Cell<u64>,
     face_intersections: Cell<u64>,
     same_parameter_bisections: Cell<u64>,
@@ -1805,6 +1812,14 @@ impl WorkCounters {
         self.strip_face_pairs.get()
     }
 
+    /// Faces whose surface the check for hairline strips read from the face record, to tell the
+    /// pairs [`Self::strip_face_pairs`] leaves out (tangency-labs/solidcraft#35333). Not the
+    /// fork's.
+    #[must_use]
+    pub fn strip_surface_reads(&self) -> u64 {
+        self.strip_surface_reads.get()
+    }
+
     /// Points a fillet's split-face update classifies on the two faces a target face was
     /// split into (`SmFilletVertex::UpdateSplitFace`, `SmFilletEdge::ShouldSwapFaces`): one
     /// for each vertex or rail the update reaches that is not proved apart from the
@@ -2245,6 +2260,7 @@ impl WorkCounters {
         self.split_face_classifications.set(0);
         self.split_face_definitions.set(0);
         self.strip_face_pairs.set(0);
+        self.strip_surface_reads.set(0);
         self.fillet_split_face_classifications.set(0);
         self.face_intersections.set(0);
         self.same_parameter_bisections.set(0);
@@ -2504,6 +2520,12 @@ impl WorkCounters {
     pub(crate) fn add_strip_face_pair(&self) {
         self.strip_face_pairs
             .set(self.strip_face_pairs.get().saturating_add(1));
+    }
+
+    /// Counts one surface read by the hairline strip check.
+    pub(crate) fn add_strip_surface_read(&self) {
+        self.strip_surface_reads
+            .set(self.strip_surface_reads.get().saturating_add(1));
     }
 
     /// Counts one point a fillet's split-face update classifies on the two faces a
@@ -2817,6 +2839,7 @@ impl WorkCounters {
             split_face_classifications,
             split_face_definitions,
             strip_face_pairs,
+            strip_surface_reads,
             fillet_split_face_classifications,
             face_intersections,
             same_parameter_bisections,
@@ -2925,6 +2948,7 @@ impl WorkCounters {
             split_face_classifications,
             split_face_definitions,
             strip_face_pairs,
+            strip_surface_reads,
             fillet_split_face_classifications,
             face_intersections,
             same_parameter_bisections,
