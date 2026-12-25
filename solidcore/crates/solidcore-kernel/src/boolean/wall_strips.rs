@@ -146,6 +146,7 @@
 //! that disk; `M₁ ∈ f`, the antipode `P₁ − r₁ n ∉ f`, and `M₂ = P₂ − r₂ n ∈ g` prove `f` is the
 //! lens inside `g`, so `f` takes the class of `M₁ + step · n` inside `g`.
 
+use crate::boolean::face_shapes::{faces_of_kind, Kind, Shape};
 use crate::boolean::merge::p4::points_in_face;
 use crate::curve::curve::{Curve, CurveKind};
 use crate::error::Result;
@@ -166,8 +167,8 @@ const PARALLEL: f64 = 1.0e-9;
 const WITNESS_STEP: f64 = 100.0;
 
 /// A face's cylinder: a point of its axis, its unit axis and its radius.
-#[derive(Clone, Copy)]
-struct Cylinder {
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Cylinder {
     origin: Point3,
     axis: Vec3,
     radius: f64,
@@ -232,28 +233,26 @@ pub(crate) fn strip_witness(
     // the candidate walls first, from the surfaces alone (a face of another kind, or a wall
     // not parallel, or not crossing within twice the intersection tolerance, costs no edge
     // evaluation); the band is read exactly below
-    let mut walls = Vec::new();
-    for &g in opposite.face_list() {
-        k.check_cancelled("boolean::wall_strips::strip_witness")?;
-        let Some(wall) = cylinder(opposite, g)? else {
-            continue;
+    k.check_cancelled("boolean::wall_strips::strip_witness")?;
+    let walls = faces_of_kind(k, opposite, Kind::Cylinder, |shape| {
+        let &Shape::Cylinder(wall) = shape else {
+            return None;
         };
         if own.axis.cross(wall.axis).length() > PARALLEL {
-            continue;
+            return None;
         }
         let distance = wall.off_axis(own.origin);
         let overlap = own.radius + wall.radius - distance;
-        if distance > 0.0 && overlap > 0.0 && overlap <= 3.0 * reach {
-            walls.push((g, wall, distance, overlap));
-        }
-    }
+        (distance > 0.0 && overlap > 0.0 && overlap <= 3.0 * reach)
+            .then_some((wall, distance, overlap))
+    })?;
     if walls.is_empty() {
         return crossed_cylinder_lens_witness(k, source, f, &own, opposite);
     }
     let Some(boundary) = boundary(k, source, f, &own)? else {
         return crossed_cylinder_lens_witness(k, source, f, &own, opposite);
     };
-    for (g, wall, distance, overlap) in walls {
+    for (g, (wall, distance, overlap)) in walls {
         let size = boundary
             .points
             .iter()
@@ -347,16 +346,15 @@ fn crossed_cylinder_lens_witness(
     if !(contact > 0.0 && reach > 0.0) {
         return Ok(None);
     }
-    let mut candidates = Vec::new();
-    for &g in opposite.face_list() {
-        k.check_cancelled(OP_CROSSED_CYLINDER)?;
-        let Some(wall) = cylinder(opposite, g)? else {
-            continue;
+    k.check_cancelled(OP_CROSSED_CYLINDER)?;
+    let candidates = faces_of_kind(k, opposite, Kind::Cylinder, |shape| {
+        let &Shape::Cylinder(wall) = shape else {
+            return None;
         };
         let cross = own.axis.cross(wall.axis);
         let sin_theta = cross.length();
         if !sin_theta.is_finite() || sin_theta <= PARALLEL {
-            continue;
+            return None;
         }
         let mut n = cross * (1.0 / sin_theta);
         let diff = wall.origin - own.origin;
@@ -367,14 +365,14 @@ fn crossed_cylinder_lens_witness(
         }
         let overlap = own.radius + wall.radius - distance;
         if !(distance > 0.0 && overlap > 0.0 && overlap <= 2.0 * reach) {
-            continue;
+            return None;
         }
         let cos_own = 1.0 - (overlap + reach) / own.radius;
         let cos_wall = 1.0 - (overlap + reach) / wall.radius;
         if !(cos_own >= core::f64::consts::FRAC_1_SQRT_2
             && cos_wall >= core::f64::consts::FRAC_1_SQRT_2)
         {
-            continue;
+            return None;
         }
         // The lens centre M₁ lies at distance >= sqrt(2 r₁ δ) from the crossing boundary on own;
         // requiring that past 2 * reach guarantees no face outside `wall` can contain M₁ within
@@ -382,31 +380,31 @@ fn crossed_cylinder_lens_witness(
         if (2.0 * own.radius * overlap).partial_cmp(&(4.0 * reach * reach))
             != Some(core::cmp::Ordering::Greater)
         {
-            continue;
+            return None;
         }
         let c = own.axis.dot(wall.axis);
         let denom = 1.0 - c * c;
         if !(denom.is_finite() && denom > 0.0) {
-            continue;
+            return None;
         }
         let t1 = diff.dot(own.axis - wall.axis * c) / denom;
         let s2 = -diff.dot(wall.axis - own.axis * c) / denom;
         if !(t1.is_finite() && s2.is_finite()) {
-            continue;
+            return None;
         }
         let p1 = own.origin + own.axis * t1;
         let p2 = wall.origin + wall.axis * s2;
         let m1 = p1 + own.radius * n;
         let m2 = p2 - wall.radius * n;
-        candidates.push((g, wall, overlap, n, p1, p2, m1, m2));
-    }
+        Some((wall, overlap, n, p1, p2, m1, m2))
+    })?;
     if candidates.is_empty() {
         return Ok(None);
     }
     let Some(hull) = lens_boundary_hull(k, source, f)? else {
         return Ok(None);
     };
-    for (g, wall, overlap, n, p1, p2, m1, m2) in candidates {
+    for (g, (wall, overlap, n, p1, p2, m1, m2)) in candidates {
         k.check_cancelled(OP_CROSSED_CYLINDER)?;
         let size = hull.iter().fold(
             own.origin
@@ -500,7 +498,7 @@ fn lens_boundary_hull(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<Vec<Poin
 /// # Errors
 ///
 /// Those of reading the face.
-fn plane(b: &Brep, f: FaceId) -> Result<Option<(Point3, Vec3)>> {
+pub(super) fn plane(b: &Brep, f: FaceId) -> Result<Option<(Point3, Vec3)>> {
     let Some(SurfaceKind::Plane(plane)) = b.face(f)?.surface.as_ref().map(Surface::kind) else {
         return Ok(None);
     };
@@ -575,15 +573,18 @@ fn plane_strip_witness(
         .iter()
         .fold(0.0_f64, |m, p| m.max(p.max_dimension()));
     let own_box = crate::query::api_queries::face_bounding_box(k, source, f, false)?;
-    for &g in opposite.face_list() {
-        // a parallel or a square plane, on whichever side its material is: told before the
-        // sides are read, since most of the planes of two bodies are one of these
-        let Some((_, unsided)) = plane(opposite, g)? else {
-            continue;
+    // a parallel or a square plane, on whichever side its material is, is told before the sides
+    // are read, since most of the planes of two bodies are one of these
+    let leaning = faces_of_kind(k, opposite, Kind::Plane, |shape| {
+        let &Shape::Plane { normal } = shape else {
+            return None;
         };
-        if own.cross(unsided).length() <= PARALLEL || own.dot(unsided) == 0.0 {
-            continue;
+        if own.cross(normal).length() <= PARALLEL || own.dot(normal) == 0.0 {
+            return None;
         }
+        Some(())
+    })?;
+    for (g, ()) in leaning {
         k.work_counters.add_strip_face_pair();
         let Some((origin, normal)) = outward_plane(opposite, g)? else {
             continue;
@@ -889,12 +890,17 @@ fn band_witness(k: &Kernel, source: &Brep, f: FaceId, opposite: &Brep) -> Result
     let contact = contact_tol_3d(k);
     let own_axis = meridian(source, f, None, reach)?;
     let own_straight = straight_meridian(source, f)?;
-    for &g in opposite.face_list() {
-        // two lines cross in one circle at most; told from the kinds of the surfaces first,
-        // since nearly every pair of faces of two bodies is one of these
-        if own_straight && straight_meridian(opposite, g)? {
-            continue;
-        }
+    // two lines cross in one circle at most; told from the kinds of the surfaces first, since
+    // nearly every pair of faces of two bodies is one of these
+    let others = if own_straight {
+        faces_of_kind(k, opposite, Kind::Curved, |_| Some(()))?
+            .into_iter()
+            .map(|(g, ())| g)
+            .collect()
+    } else {
+        opposite.face_list().to_vec()
+    };
+    for g in others {
         k.work_counters.add_strip_face_pair();
         // the axis is the first of the two faces' own (a cone's, a cylinder's or a torus's)
         let pair = match own_axis {
@@ -1136,7 +1142,7 @@ fn rings(k: &Kernel, b: &Brep, f: FaceId, centre: Point3, axis: Vec3) -> Result<
 /// # Errors
 ///
 /// Those of reading the face.
-fn cylinder(b: &Brep, f: FaceId) -> Result<Option<Cylinder>> {
+pub(super) fn cylinder(b: &Brep, f: FaceId) -> Result<Option<Cylinder>> {
     let Some(SurfaceKind::Cone(cone)) = b.face(f)?.surface.as_ref().map(Surface::kind) else {
         return Ok(None);
     };

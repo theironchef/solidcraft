@@ -1211,6 +1211,12 @@ impl Brep {
         (self.faces.origin(), self.faces.writes())
     }
 
+    /// (not upstream) How many writes the face list has had, for as long as [`Brep::origin`] is
+    /// the same.
+    pub(crate) const fn face_list_writes(&self) -> u64 {
+        self.face_list.writes()
+    }
+
     /// (not upstream) The identity of this B-rep value ([`Origin`]): a copy is another.
     pub(crate) fn origin(&self) -> &Origin {
         self.faces.origin()

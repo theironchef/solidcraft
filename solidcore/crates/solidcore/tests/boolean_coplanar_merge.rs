@@ -318,10 +318,11 @@ fn shifted_shelf_join_succeeds_across_coincidence_tolerance_window() {
 /// apart, whose ends lie on the plate's faces, and with `ball` a ball of radius 0.7 between
 /// four of them, centred halfway up the plate: checked valid at Level 2 and of the exact
 /// volume. The definitions the imprint looked at after the splits of the plate's two faces
-/// ([`solidcore::kernel::WorkCounters::split_face_definitions`]), and the pairs of faces the
+/// ([`solidcore::kernel::WorkCounters::split_face_definitions`]), the pairs of faces the
 /// check for hairline strips compared
-/// ([`solidcore::kernel::WorkCounters::strip_face_pairs`]).
-fn holed_plate_work(n: u32, ball: bool) -> (u64, u64) {
+/// ([`solidcore::kernel::WorkCounters::strip_face_pairs`]), and the surfaces it read for that
+/// ([`solidcore::kernel::WorkCounters::strip_surface_reads`]).
+fn holed_plate_work(n: u32, ball: bool) -> (u64, u64, u64) {
     use solidcore::boolean::api_brep::{boolean_difference, combine_disjoint_breps};
     use solidcore::primitive::api_primitives::{create_cylinder, create_sphere};
 
@@ -343,6 +344,7 @@ fn holed_plate_work(n: u32, ball: bool) -> (u64, u64) {
     let mut cut = boolean_difference(&mut k, plate, tool).unwrap();
     let looked_at = k.work_counters.split_face_definitions();
     let compared = k.work_counters.strip_face_pairs();
+    let read = k.work_counters.strip_surface_reads();
     let lines = check_brep(&mut k, &mut cut, CheckLevel::Level2)
         .unwrap()
         .lines();
@@ -361,9 +363,9 @@ fn holed_plate_work(n: u32, ball: bool) -> (u64, u64) {
     );
     println!(
         "{n} x {n} holes: {looked_at} definitions looked at after face splits, {compared} \
-         pairs of faces compared for strips"
+         pairs of faces compared for strips, {read} surfaces read for that"
     );
-    (looked_at, compared)
+    (looked_at, compared, read)
 }
 
 /// tangency-labs/solidcraft#35333: each rim of a hole splits a face of the plate, and no
@@ -387,8 +389,18 @@ fn pins_square_to_a_plate_are_not_compared_with_it_for_strips() {
     // the control: with a ball among the pins, which no kind or direction rules out against
     // the plate, each piece the rims cut from the plate's two faces is compared with the ball
     for n in [4, 8] {
-        let (_, compared) = holed_plate_work(n, true);
+        let (_, compared, _) = holed_plate_work(n, true);
         let pieces = u64::from(2 * n * n);
         assert!(compared >= pieces, "{n} x {n}: {compared} pairs compared");
     }
+}
+
+/// tangency-labs/solidcraft#35333: the check for hairline strips reads the surface of a face once,
+/// and again only after the face was written, which a cut does a few times to each. It read the
+/// surfaces of all faces of the other body for each face it classified, so four times the holes
+/// took sixteen times the reads.
+#[test]
+fn the_strip_check_reads_a_surface_once_for_all_faces_it_classifies() {
+    let [few, many] = [4, 8].map(|n| holed_plate_work(n, false).2);
+    assert!(few > 0 && many < 5 * few, "{few} and {many} surfaces read");
 }
