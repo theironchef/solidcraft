@@ -488,80 +488,130 @@ fn a_paired_riser_is_built_only_where_it_is_asked_for() {
     assert!(coupled.is_ok(), "{coupled:?}");
 }
 
-/// A try at a round beside upstream's own way of building it runs with a limit on its fuel
-/// (#29650) and is refused by name where that runs out: [`past_either_end`] then tries only
-/// upstream's way, which has no limit. A caller's own smaller limit stands, and running out of it
-/// is the stop it is without this.
+/// A variable round is tried as before first, and in the other ways only where that is refused
+/// (#29650): the first that builds is the round, and where none does the first refusal is the
+/// answer. A stop, and a refusal that no run-on changes, is passed on at once.
 #[test]
-fn another_try_at_a_round_has_a_limit_of_its_own() {
-    use crate::fuel::{self, Fuel};
-    use std::cell::Cell;
-    use PastEnd::{Extension, NearerEnd, ShortExtension};
-    let spent = |limit| Error::OutOfFuel {
-        op: "fillet_variable_chain",
-        spent: limit + 1,
-        limit,
-    };
-    let seen = Cell::new(Fuel::Default);
-    let out = |limit| {
-        move |seen: &Cell<Fuel>| -> Result<()> {
-            seen.set(fuel::current());
-            Err(spent(limit))
-        }
-    };
-    let too_much = Err(Error::Unsupported(TOO_MUCH_WORK));
-    assert_eq!(another_try(10, || out(10)(&seen)), too_much);
-    assert_eq!(seen.get(), Fuel::Limit(10));
-    let within = |own| fuel::within(Fuel::Limit(own), || another_try(10, || out(own)(&seen)));
-    assert_eq!(within(100), too_much);
-    assert_eq!(seen.get(), Fuel::Limit(10));
-    assert_eq!(within(5), Err(spent(5)));
-    assert_eq!(seen.get(), Fuel::Limit(5));
-
-    // the ways past the ends are tried in their order; every one refused, upstream's says why
-    let plain = Error::Unsupported("the short way's");
-    let last = Error::Unsupported("upstream's");
-    let ran_out = spent(MOST_FUEL_OF_ANOTHER_TRY);
-    let closing = [ShortExtension, NearerEnd, Extension];
-    let tried_of = |ways: &[PastEnd], new_pass: bool, short: &Error, upstreams: &Error| {
+fn a_round_s_other_run_ons_are_tried_only_after_it_is_refused() {
+    use RunOn::{Held, NearerEnd, ShortOfOtherEnd};
+    let tried_of = |says: [Result<()>; 3]| {
         let tried = std::cell::RefCell::new(Vec::new());
-        let refused = past_either_end(ways, new_pass, |past| -> Result<()> {
-            let limited = fuel::current() == Fuel::Limit(MOST_FUEL_OF_ANOTHER_TRY);
-            tried.borrow_mut().push((past, limited));
-            Err(if past == Extension { upstreams } else { short }.clone())
-        });
-        (refused, tried.into_inner())
+        let done =
+            first_run_on_that_builds(held_then(|| &[ShortOfOtherEnd, NearerEnd]), |run_on| {
+                tried.borrow_mut().push(run_on);
+                let [held, short, nearer] = &says;
+                match run_on {
+                    Held => held.clone(),
+                    ShortOfOtherEnd => short.clone(),
+                    _ => nearer.clone(),
+                }
+            });
+        (done, tried.into_inner())
     };
-    let (short, nearer, upstreams) = (
-        (ShortExtension, true),
-        (NearerEnd, true),
-        (Extension, false),
-    );
-    for (ways, short_says, upstreams_says, want) in [
-        (&closing[..], &plain, &last, &[short, nearer, upstreams][..]),
-        // after a try that took too much work only upstream's way is left
-        (&closing[..], &ran_out, &last, &[short, upstreams][..]),
+    // (the other ways are not even asked for where the first builds)
+    let built = first_run_on_that_builds(held_then(|| unreachable!()), |_| Ok(()));
+    assert_eq!(built, Ok(()));
+    let no = |why| Err(Error::Unsupported(why));
+    let stop = || Err(Error::Cancelled);
+    for (says, want, tried) in [
+        ([Ok(()), no("b"), no("c")], Ok(()), &[Held][..]),
+        ([no("a"), Ok(()), no("c")], Ok(()), &[Held, ShortOfOtherEnd]),
         (
-            &[Extension, ShortExtension][..],
-            &plain,
-            &last,
-            &[upstreams, short][..],
+            [no("a"), no("b"), no("c")],
+            no("a"),
+            &[Held, ShortOfOtherEnd, NearerEnd],
         ),
-        (&[Extension][..], &plain, &last, &[upstreams][..]),
+        ([stop(), Ok(()), Ok(())], stop(), &[Held]),
+        ([no("a"), stop(), Ok(())], stop(), &[Held, ShortOfOtherEnd]),
+        (
+            [Err(Error::Argument), Ok(()), Ok(())],
+            Err(Error::Argument),
+            &[Held],
+        ),
     ] {
-        let (refused, tried) = tried_of(ways, false, short_says, upstreams_says);
-        assert_eq!(refused, Err(last.clone()));
-        assert_eq!(tried, want);
+        assert_eq!(tried_of(says), (want, tried.to_vec()));
     }
-    // a pass that upstream doesn't make: a limit on each way, and the first refusal
-    let (refused, tried) = tried_of(&closing[..2], true, &plain, &last);
-    assert_eq!((refused, tried), (Err(plain.clone()), vec![short, nearer]));
-    let (_, tried) = tried_of(&[Extension], true, &plain, &last);
-    assert_eq!(tried, [(Extension, true)]);
-    // a stop is passed on
-    let cancelled = past_either_end(&closing, false, |past| match past {
-        ShortExtension => Err(Error::Cancelled),
-        _ => Ok(()),
+}
+
+/// The ledge's concave foot and a convex edge meet at its end. Even when the
+/// blend is refused, separating them would discard their corner construction.
+#[test]
+fn sides_in_turns_leave_shared_vertex_refusals_unchanged() {
+    let slab = crate::make_box([0.0, -10.0, -10.0], [10.0, 20.0, 10.0]).unwrap();
+    let riser = crate::make_box([0.0; 3], [10.0; 3]).unwrap();
+    let body = crate::boolean::boolean(slab, riser, crate::BooleanOp::Union)
+        .unwrap()
+        .unwrap();
+    let picks = measure_body("shared_vertex_picks", &body, |k, b| {
+        let edges = b.edge_list().to_vec();
+        for (i, &a) in edges.iter().enumerate() {
+            let ca = is_concave_edge(k, b, a)?;
+            let (a0, a1) = edge::start_end_vertices(b, a)?;
+            for (j, &z) in edges.iter().enumerate().skip(i + 1) {
+                let (z0, z1) = edge::start_end_vertices(b, z)?;
+                if ca != is_concave_edge(k, b, z)?
+                    && [a0, a1]
+                        .iter()
+                        .flatten()
+                        .any(|v| [z0, z1].contains(&Some(*v)))
+                {
+                    return Ok(Ok::<_, Error>(Some([i, j])));
+                }
+            }
+        }
+        Ok(Ok(None))
+    })
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    let before = blend(&body, Blend::Round, &picks, &[100.0], &[], Corners::Filled).unwrap_err();
+    for edges in [picks, [picks[1], picks[0]]] {
+        let asked = Asked {
+            order: None,
+            edges: &edges,
+            each: &[100.0; 2],
+            edge_turns: &[],
+            split: SplitEnds::No,
+        };
+        for sides in [[Side::Concave, Side::Convex], [Side::Convex, Side::Concave]] {
+            for alone in [false, true] {
+                let made = sides_in_turns(&body, asked, BlendOptions::default(), sides, alone);
+                assert!(made.unwrap().is_none());
+            }
+        }
+    }
+    let after = blend(&body, Blend::Round, &picks, &[100.0], &[], Corners::Filled).unwrap_err();
+    assert_eq!(before, after);
+}
+
+/// A 1 high boss with only its top rounded, at the wall's height too: the foot is still a
+/// crease, the top edge is gone.
+#[test]
+fn an_edge_left_on_a_crease_is_seen_and_a_rounded_one_is_not() {
+    let plate = crate::make_box([-30.0, -30.0, 0.0], [60.0, 60.0, 5.0]).unwrap();
+    let boss = crate::make_cylinder([0.0; 3], 12.0, 6.0).unwrap();
+    let part = crate::boolean::boolean(plate, boss, crate::BooleanOp::Union)
+        .unwrap()
+        .unwrap();
+    let [top, foot] = [6.0, 5.0].map(|z| {
+        measure_body("boss_rim", &part, |k, b| {
+            let q = Vec3::new(0.0, -12.0, z);
+            for (i, e) in b.edge_list().to_vec().into_iter().enumerate() {
+                if runs_through(k, b, e, (q, 1e-6))? {
+                    return Ok(Ok::<_, Error>(Some(i)));
+                }
+            }
+            Ok(Ok(None))
+        })
+        .unwrap()
+        .unwrap()
+        .unwrap()
     });
-    assert_eq!(cancelled, Err(Error::Cancelled));
+    for r in [0.5, 1.0] {
+        let out = part.copy().unwrap();
+        blend(&out, Blend::Round, &[top], &[r], &[], Corners::Filled).unwrap();
+        assert!(left_sharp(&part, &[foot], &out).unwrap(), "{r}");
+        assert!(left_sharp(&part, &[top, foot], &out).unwrap(), "{r}");
+        assert!(!left_sharp(&part, &[top], &out).unwrap(), "{r}");
+    }
 }
