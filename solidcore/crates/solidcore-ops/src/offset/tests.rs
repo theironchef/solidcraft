@@ -763,8 +763,10 @@ fn crossing_bosses_shell_but_at_the_wall_where_their_insets_touch() {
 /// parts. The hollow is the body's own without them, pi (50 - t)^2 (50 - 2t) (open at the
 /// bottom 50 - t high), and in each boss of radius r above t a column pi (r - t)^2, as long as
 /// the boss is high. (S0407's bosses overlap by as little as 0.0001; three stand in a row; some
-/// are not equally high; a thin one beside a wide one holds none.) What the columns can't be shown to be right for stays refused: a ring
-/// of three, whose middle no column reaches, and a boss with a bore from below ending in the
+/// are not equally high; a thin one beside a wide one holds none.) Where only some of the insets
+/// part, those that still cross are one hollow, less the overlap counted twice. What the columns
+/// can't be shown to be right for stays refused: a ring of three, whose middle no column reaches,
+/// a row with a pair whose insets just touch, and a boss with a bore from below ending in the
 /// wall its column starts in.
 #[test]
 #[allow(clippy::disallowed_methods)] // the turn places the test bodies, not ops geometry
@@ -843,6 +845,34 @@ fn bosses_whose_insets_part_get_a_hollow_each() {
             ],
             &[1.0, 3.0][..],
         ),
+        // the first two insets part from 1 on, the last two from 4 on
+        (
+            "one pair still meets",
+            row(&[(-18.0, 10.0, 20.0), (0.0, 10.0, 20.0), (12.0, 10.0, 20.0)]),
+            &[2.0, 3.5, 5.0][..],
+        ),
+        (
+            "one pair still meets, three heights",
+            row(&[(-18.0, 10.0, 8.0), (0.0, 10.0, 20.0), (12.0, 10.0, 15.0)]),
+            &[2.0, 3.5][..],
+        ),
+        // (parting from 1, 4 and 1 on)
+        (
+            "the middle pair of four meets",
+            row(&[
+                (-30.0, 10.0, 20.0),
+                (-12.0, 10.0, 20.0),
+                (0.0, 10.0, 20.0),
+                (18.0, 10.0, 9.0),
+            ]),
+            &[1.5, 3.0][..],
+        ),
+        // (the pair of 10s parts from 4 on; the thin one holds nothing from 3 on)
+        (
+            "two that meet and a thin one",
+            row(&[(0.0, 10.0, 20.0), (12.0, 10.0, 20.0), (-11.0, 3.0, 12.0)]),
+            &[3.5][..],
+        ),
     ] {
         for &t in walls {
             let columns: f64 = bosses
@@ -850,6 +880,20 @@ fn bosses_whose_insets_part_get_a_hollow_each() {
                 .filter(|(_, _, r, _)| *r > t)
                 .map(|(_, _, r, h)| h * PI * (r - t) * (r - t))
                 .sum();
+            // where two circles of radius 10 - t still cross, their lens is in both columns
+            let mut twice = 0.0;
+            for (i, a) in bosses.iter().enumerate() {
+                for b in &bosses[i + 1..] {
+                    let d = det::sqrt((a.0 - b.0) * (a.0 - b.0) + (a.1 - b.1) * (a.1 - b.1));
+                    let (q, half) = (a.2 - t, d / 2.0);
+                    if a.2 == b.2 && half < q {
+                        let lens =
+                            2.0 * q * q * det::acos(half / q) - d * det::sqrt(q * q - half * half);
+                        twice += lens * a.3.min(b.3);
+                    }
+                }
+            }
+            let columns = columns - twice;
             let floor = PI * (50.0 - t) * (50.0 - t);
             let b = on(&bosses);
             let want = volume(&b) - floor * (50.0 - 2.0 * t) - columns;
@@ -866,6 +910,13 @@ fn bosses_whose_insets_part_get_a_hollow_each() {
     });
     let b = on(&ring);
     assert!(shell(&b, &order(&b), &[], -3.0).is_err());
+    // the first two insets touch at a wall of 1, where the others still meet
+    let b = on(&row(&[
+        (-18.0, 10.0, 20.0),
+        (0.0, 10.0, 20.0),
+        (12.0, 10.0, 20.0),
+    ]));
+    assert!(shell(&b, &order(&b), &[], -1.0).is_err());
     // the bore ends 4.2 under the bosses' foot, so the hollow there is 0.2 high at a wall of 2
     let b = on(&[(20.0, -9.0, 10.0, 20.0), (20.0, 9.0, 10.0, 20.0)]);
     let bore = make_cylinder([20.0, 9.0, -1.0], 3.0, 46.8).unwrap();

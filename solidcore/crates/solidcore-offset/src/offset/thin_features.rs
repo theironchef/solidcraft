@@ -53,7 +53,8 @@
 //!
 //! Bosses that overlap in a row are a feature too where the wall parts their insets
 //! ([`parted_row`], solidcraft#18284), though each may hold a hollow: they come off and go back
-//! on the same way, and each boss's own column is then cut out ([`shell_with_parted_columns`]).
+//! on the same way, and each boss's own column is then cut out, those that still meet as one
+//! ([`shell_with_parted_columns`]).
 
 use std::collections::BTreeSet;
 
@@ -914,9 +915,15 @@ fn taking_off(
 struct PartedRow {
     /// Their faces: the tops and the sides.
     faces: Vec<FaceId>,
-    /// The hollow of each boss wider than two walls: a cylinder on this frame, whose origin lies
-    /// in the hollow under the boss, of this radius and height.
-    columns: Vec<(Axis2Placement, f64, f64)>,
+    /// The hollows of the bosses wider than two walls, those that run into each other together.
+    hollows: Vec<Vec<Column>>,
+}
+
+/// The hollow of one boss: a cylinder on `frame`, whose origin lies in the hollow under the boss.
+struct Column {
+    frame: Axis2Placement,
+    radius: f64,
+    height: f64,
 }
 
 /// The pieces a boss's column is cut into under its foot, each held clear of the other faces
@@ -1104,10 +1111,11 @@ impl LevelArc {
 }
 
 /// Not upstream (solidcraft#18284): the row of round bosses with the top `top`, where the wall
-/// `wall` parts their insets. The hollow of the body is then that of the body without them and,
-/// in each boss of radius `r` above the wall, a column of radius `r - wall` on its axis, up to
-/// the wall under its top: the insets of the bosses' cylinders, which a thinner wall leaves
-/// crossing, just no longer meet. Decided from the definitions, `None` unless all of this holds:
+/// `wall` parts the insets of some or all of them. The hollow of the body is then that of the body
+/// without them and, in each boss of radius `r` above the wall, a column of radius `r - wall` on
+/// its axis, up to the wall under its top: the insets of the bosses' cylinders, which a thinner
+/// wall leaves crossing. Where two of them still cross, they are one hollow. Decided from the
+/// definitions, `None` unless all of this holds:
 ///
 /// - the bosses' faces are planes square to the axes, facing up, and sides with the material
 ///   inside them ([`reach_bosses`]), and they stand on a hole of one such plane ([`foot`]);
@@ -1117,8 +1125,9 @@ impl LevelArc {
 ///   top is material all the way to the foot;
 /// - there are at most [`MAX_FEATURES`] bosses, and they form a row or a tree: one crossing pair
 ///   fewer than bosses. In a ring, the middle between them can be deeper than the wall in no
-///   boss's column;
-/// - the insets of every crossing pair miss each other by more than the body's tolerance
+///   boss's column. In a row there is no such middle: no point lies in three of the bosses, so
+///   the columns together are all that the bosses' offset sides bound;
+/// - the insets of every crossing pair cross or miss each other by more than the body's tolerance
 ///   (touching along a line, they would make no solid);
 /// - under each foot, down to where its column starts and a wall further, no other face of the
 ///   body comes within the boss's radius of its axis ([`clear_under`]), and the body has no
@@ -1158,9 +1167,12 @@ fn parted_row(k: &Kernel, b: &Brep, top: FaceId, wall: f64) -> Result<Option<Par
     {
         return Ok(None);
     }
+    let holds = |o: &RoundBoss| o.radius - wall > tol;
     let mut crossings = 0;
+    // for each boss, the hollow its column is part of
+    let mut hollow_of: Vec<usize> = (0..bosses.len()).collect();
     for (i, one) in bosses.iter().enumerate() {
-        for other in bosses.iter().skip(i + 1) {
+        for (j, other) in bosses.iter().enumerate().skip(i + 1) {
             let (ra, rb, d) = (one.radius, other.radius, (other.axis - one.axis).length());
             if d <= (ra - rb).abs() + tol {
                 return Ok(None);
@@ -1169,8 +1181,20 @@ fn parted_row(k: &Kernel, b: &Brep, top: FaceId, wall: f64) -> Result<Option<Par
                 continue;
             }
             crossings += 1;
-            if (ra - wall).max(0.0) + (rb - wall).max(0.0) >= d - tol {
+            if !(holds(one) && holds(other)) {
+                continue;
+            }
+            let over = (ra - wall) + (rb - wall) - d;
+            if over.abs() <= tol {
                 return Ok(None);
+            }
+            if over > 0.0 {
+                let (Some(&kept), Some(&joined)) = (hollow_of.get(i), hollow_of.get(j)) else {
+                    return Ok(None);
+                };
+                for h in hollow_of.iter_mut().filter(|h| **h == joined) {
+                    *h = kept;
+                }
             }
         }
     }
@@ -1184,9 +1208,9 @@ fn parted_row(k: &Kernel, b: &Brep, top: FaceId, wall: f64) -> Result<Option<Par
         .collect();
     // the column starts this far inside the hollow of the body without the bosses
     let below = wall / 4.0;
-    let mut columns = Vec::new();
-    for o in &bosses {
-        if o.radius - wall <= tol {
+    let mut hollows: Vec<(usize, Vec<Column>)> = Vec::new();
+    for (o, &hollow) in bosses.iter().zip(&hollow_of) {
+        if !holds(o) {
             continue;
         }
         let base = o.axis + n * ground;
@@ -1194,19 +1218,29 @@ fn parted_row(k: &Kernel, b: &Brep, top: FaceId, wall: f64) -> Result<Option<Par
             return Ok(None);
         }
         let frame = Axis2Placement::new(base - n * (wall + below), along, n.cross(along));
-        columns.push((frame, o.radius - wall, o.top - ground + below));
+        let column = Column {
+            frame,
+            radius: o.radius - wall,
+            height: o.top - ground + below,
+        };
+        match hollows.iter_mut().find(|h| h.0 == hollow) {
+            Some((_, columns)) => columns.push(column),
+            None => hollows.push((hollow, vec![column])),
+        }
     }
-    Ok((!columns.is_empty()).then_some(PartedRow { faces, columns }))
+    let hollows: Vec<Vec<Column>> = hollows.into_iter().map(|h| h.1).collect();
+    Ok((!hollows.is_empty()).then_some(PartedRow { faces, hollows }))
 }
 
 /// Not upstream (solidcraft#18284): the shell of `b` (`options`, inward) with its faces `open`
 /// left open, where the wall parts the insets of bosses that overlap in a row
 /// ([`parted_row`]): each such row clear of the opening taken off, what is left shelled, the
-/// rows joined back on, solid, and each boss's own column cut out of them. The offset keeps each
-/// face's loops, so it cannot make one: a shared top would become a disc for each boss. `None`
+/// rows joined back on, solid, and each boss's own column cut out of them, columns that cross each
+/// other as one. The offset keeps each face's loops, so it cannot make one: a shared top would
+/// become a face for each hollow. `None`
 /// where `b` is no manifold solid (two bosses that touch along a line outside the others make it
-/// none), there is no such row, a step does not build, or a column's cut leaves more than its
-/// side and its end (it then started outside the hollow): the caller's refusal stands.
+/// none), there is no such row, a step does not build, or a hollow's cut leaves more than its
+/// sides and its ends (it then started outside the hollow): the caller's refusal stands.
 ///
 /// # Errors
 ///
@@ -1274,12 +1308,29 @@ fn hollow_rows(
     for bosses in taken {
         result = boolean_union(k, result, bosses)?;
     }
-    for (frame, radius, height) in rows.iter().flat_map(|row| &row.columns) {
-        let had = result.faces().ids().count();
-        let mut column = create_cylinder_on(k, frame, *radius, *height)?;
-        at_tolerance(&mut column, b.tolerance())?;
-        result = boolean_difference(k, result, column)?;
-        if result.faces().ids().count() != had + 2 {
+    for columns in rows.iter().flat_map(|row| &row.hollows) {
+        let mut hollow: Option<Brep> = None;
+        for c in columns {
+            let mut column = create_cylinder_on(k, &c.frame, c.radius, c.height)?;
+            at_tolerance(&mut column, b.tolerance())?;
+            hollow = Some(match hollow {
+                Some(others) => boolean_union(k, others, column)?,
+                None => column,
+            });
+        }
+        let (Some(hollow), Some(first)) = (hollow, columns.first()) else {
+            continue;
+        };
+        // its sides and its ends, but for the foot, which lies in the hollow below
+        let up = first.frame.z_axis();
+        let mut faces = result.faces().ids().count();
+        for f in hollow.faces().ids() {
+            if plane(&hollow, f)?.is_none_or(|p| p.normal.dot(up) > 0.0) {
+                faces += 1;
+            }
+        }
+        result = boolean_difference(k, result, hollow)?;
+        if result.faces().ids().count() != faces {
             return Ok(None);
         }
     }
