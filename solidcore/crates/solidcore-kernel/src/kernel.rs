@@ -441,6 +441,11 @@ pub struct Caches {
     /// own as [`Self::face_point_memo`]. Off when [`Kernel::memoize_curve_caches`] is false;
     /// clearing it changes no result, only speed.
     pub(crate) face_shapes_memo: RefCell<Option<Box<dyn std::any::Any + Send>>>,
+    /// Not upstream (tangency-labs/solidcraft#35333): the points that place the inner loops of a
+    /// face at each split of it (`topology::brep::loop_samples::LoopSamples`), in a slot of its
+    /// own as [`Self::face_point_memo`]. Off when [`Kernel::memoize_curve_caches`] is false;
+    /// clearing it changes no result, only speed.
+    pub(crate) loop_samples_memo: RefCell<Option<Box<dyn std::any::Any + Send>>>,
     /// Not upstream (#33805): a memo a higher layer keeps through the kernel, typed by that
     /// layer (the offset's sampled nets, `offset::construction::sheets::SampledNetMemo`, which
     /// this base layer cannot name). Clearing it changes no result, only speed.
@@ -548,6 +553,7 @@ impl Default for Caches {
             face_box_memo: Arc::default(),
             face_point_memo: RefCell::default(),
             face_shapes_memo: RefCell::default(),
+            loop_samples_memo: RefCell::default(),
             layer_memo: Arc::default(),
             prove_lazy_trim_raise: true,
             hold_trim_raise: Cell::new(false),
@@ -593,7 +599,7 @@ impl Caches {
 }
 
 /// How many counters [`WorkCounters`] holds.
-const COUNTERS: usize = 99;
+const COUNTERS: usize = 100;
 
 /// Counts taken from a kernel's [`WorkCounters`] ([`WorkCounters::take_counted`]): each
 /// counter that was not zero, by its place in the struct, with its count. Kept per answer
@@ -677,6 +683,7 @@ pub struct WorkCounters {
     ssi_starts_skipped: Cell<u64>,
     ssi_starts_solved: Cell<u64>,
     loops_classified: Cell<u64>,
+    loop_samples: Cell<u64>,
     wall_body_copies: Cell<u64>,
     keep_feature_creases: Cell<u64>,
     proto_edge_intersections: Cell<u64>,
@@ -816,6 +823,13 @@ impl WorkCounters {
     #[must_use]
     pub fn loops_classified(&self) -> u64 {
         self.loops_classified.get()
+    }
+
+    /// Points worked out on the edges of inner loops, to tell which side of a face split each
+    /// loop lies on (tangency-labs/solidcraft#35333). Not the fork's.
+    #[must_use]
+    pub fn loop_samples(&self) -> u64 {
+        self.loop_samples.get()
     }
 
     /// Copies keep features makes of the body a feature's walls lie in (the sheet of
@@ -1593,6 +1607,7 @@ impl WorkCounters {
         self.ssi_starts_skipped.set(0);
         self.ssi_starts_solved.set(0);
         self.loops_classified.set(0);
+        self.loop_samples.set(0);
         self.wall_body_copies.set(0);
         self.keep_feature_creases.set(0);
         self.proto_edge_intersections.set(0);
@@ -1987,6 +2002,12 @@ impl WorkCounters {
             .set(self.loops_classified.get().saturating_add(1));
     }
 
+    /// Counts one point worked out on an inner loop's edge.
+    pub(crate) fn add_loop_sample(&self) {
+        self.loop_samples
+            .set(self.loop_samples.get().saturating_add(1));
+    }
+
     /// Counts one copy of a body keep features reads feature walls from.
     pub fn add_wall_body_copy(&self) {
         self.wall_body_copies
@@ -2127,6 +2148,7 @@ impl WorkCounters {
             ssi_starts_skipped,
             ssi_starts_solved,
             loops_classified,
+            loop_samples,
             wall_body_copies,
             keep_feature_creases,
             proto_edge_intersections,
@@ -2228,6 +2250,7 @@ impl WorkCounters {
             ssi_starts_skipped,
             ssi_starts_solved,
             loops_classified,
+            loop_samples,
             wall_body_copies,
             keep_feature_creases,
             proto_edge_intersections,
