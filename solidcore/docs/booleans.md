@@ -1253,7 +1253,11 @@ What the port does today:
   in each piece the circle is cut in by its quarters and by the face's vertices, so that a wall
   kept over a narrow sector counts; a wall that dips to the circle between two of its vertices
   can still be passed over. The same holds for a torus's own seam beside a ball, whose cut out of
-  the ball ran out of steps at 1.05e-5.
+  the ball ran out of steps at 1.05e-5, and for the end of a cylinder's wall beside another
+  cylinder: the wall comes to that corner at its own radius, so the gap is the two walls' all
+  along, and a plain pin 1.05e-5 to 2e-5 clear of its hole was drawn on the hole's wall and
+  refused, or taken for part of the plate. So was a pin as much too thick for it. A corner beside
+  any other wall is left as it was, since the gap there can close right beside it.
   Two planes crossing at a small angle θ leave the same kind of strip where one stops a hair
   inside the other (#32349, `plane_strip_witness`): a block's side drafted until its top edge
   stops g inside a box's wall crosses the wall g / sin θ below that edge, and between the
