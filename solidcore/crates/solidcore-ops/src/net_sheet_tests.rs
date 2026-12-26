@@ -661,3 +661,29 @@ fn a_long_thin_box_has_four_sides_and_no_pole() {
     assert_eq!((s.facts.edges, s.facts.vertices), (4, 4));
     assert!((area(&r) - 100.0).abs() < 1e-9, "{}", area(&r));
 }
+
+/// A 4 x 7 rectangle is the same sheet however long its parameters run (#41335): over 2^26 its
+/// points move 6e-8 mm per unit of u, a small speed but the same 4 mm in all. One 1e-8 mm wide
+/// is refused as degenerate over any range.
+#[test]
+fn a_rectangle_over_a_long_parameter_range_is_no_curve() {
+    let long = 67_108_864.0;
+    for [u, v] in [[1.0, 1.0], [long, 1.0], [1.0, long], [long, long]] {
+        let sheet = |width: f64| {
+            sheet_from_net(
+                [1, 1],
+                Some([vec![0.0, 0.0, u, u], vec![0.0, 0.0, v, v]]),
+                &net(&[
+                    &[[0.0, 0.0, 0.0], [0.0, 7.0, 0.0]],
+                    &[[width, 0.0, 0.0], [width, 7.0, 0.0]],
+                ]),
+                None,
+            )
+        };
+        let (r, s) = sheet(4.0).unwrap_or_else(|e| panic!("{u} x {v}: {} ({e})", e.code()));
+        assert_eq!((s.facts.edges, s.facts.vertices), (4, 4));
+        assert!((area(&r) - 28.0).abs() < 1e-9, "{u} x {v}: {}", area(&r));
+        let code = sheet(1e-8).map(|_| ()).map_err(|e| e.code());
+        assert_eq!(code, Err("degenerate"), "{u} x {v}");
+    }
+}

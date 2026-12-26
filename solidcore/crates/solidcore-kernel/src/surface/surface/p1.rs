@@ -57,11 +57,11 @@
 //! | [`CsIntersectEnfo`], [`CsNormalizeEnfo`], [`FindPsNormalEnfo`], [`SspIntersectEnfo`], [`SsiNormalizeEnfo`], [`SsNormalizeEnfo`], [`SssIntersectEnfo`] | the constructors of `SmCSIntersectENFO`, `SmCSNormalizeENFO`, `SmFindPSNormalENFO`, `SmSSPIntersectENFO`, `SmSSINormalizeENFO`, `SmSSNormalizeENFO`, `SmSSSIntersectENFO` |
 //!
 //! Deviations:
-//! - **Zero tests far from the origin (#18634).** [`base_is_degenerate_curve`] calls a
-//!   derivative zero within the caller's tolerance (at least `SM_EFF_ZERO`), or within
-//!   `SM_EFF_ZERO (1 + max |P|)` only when the length it spans across the domain side is
-//!   too, not whenever it is within `max(tol, SM_EFF_ZERO (1 + max |P|))` (every zero
-//!   here is one upstream finds too). [`base_is_degenerate_point`] floors its
+//! - **Zero tests far from the origin and over long parameter ranges (#18634, #41335).**
+//!   [`base_is_degenerate_curve`] calls a derivative zero within the caller's tolerance (at
+//!   least `SM_EFF_ZERO`) or within `SM_EFF_ZERO (1 + max |P|)` only when the length it spans
+//!   across the domain side is too, not whenever it is within
+//!   `max(tol, SM_EFF_ZERO (1 + max |P|))` (every zero here is one upstream finds too). [`base_is_degenerate_point`] floors its
 //!   tolerance with `max(1000 SM_EFF_ZERO, SM_EFF_ZERO (1 + max(|P0|, |P1|)))`, not
 //!   upstream's `1000 SM_EFF_ZERO (1 + |P0| + |P1|)`; the scaled part is the Level 2
 //!   check's own coincidence resolution (`SmBSplineCurve` tests 3 and 4,
@@ -3829,9 +3829,10 @@ pub fn base_is_degenerate_point(
 /// `SmSurface::IsDegenerateCurve` (base body): the domain is an iso-parameter line,
 /// or the corners, four interior points, four diagonal points and the centre all have
 /// parallel first derivatives, or all have a vanishing `Su` (or all a vanishing `Sv`):
-/// within `max(opt_3d_tol, SM_EFF_ZERO)`, or within the scaled zero
-/// `SM_EFF_ZERO (1 + max |P|)` only when its length times the domain side is too
-/// (upstream: within `max(scaled zero, opt_3d_tol)`, #18634). A domain that is a point
+/// within `max(opt_3d_tol, SM_EFF_ZERO)` or the scaled zero `SM_EFF_ZERO (1 + max |P|)`,
+/// each only when its length times the domain side is too (upstream: within
+/// `max(scaled zero, opt_3d_tol)`; a side is as long however long its parameter's range,
+/// #18634, #41335). A domain that is a point
 /// is not a curve.
 ///
 /// # Errors
@@ -3916,11 +3917,12 @@ pub fn base_is_degenerate_curve(
     let mut d3: Option<[[Vec3; 2]; 2]> = None;
 
     // pick a tangent tolerance: a derivative is zero within the caller's tolerance (at
-    // least SM_EFF_ZERO), or within the scaled zero of the two corners when the length
+    // least SM_EFF_ZERO), or within the scaled zero of the two corners, when the length
     // it spans across the domain side, `|S_u| * u-side` or `|S_v| * v-side`, is too
-    // (#18634: upstream takes the derivative alone against `max(tol, SM_EFF_ZERO * (1 +
-    // max |P|))`, which called a unit-speed side 5e3 long at 1e12 from the origin zero;
-    // every derivative zero here is zero upstream too)
+    // (upstream takes the derivative alone against `max(tol, SM_EFF_ZERO * (1 +
+    // max |P|))`, which called a unit-speed side 5e3 long at 1e12 from the origin zero,
+    // #18634, and a side 4 long over a range of 2^26 zero, #41335; every derivative zero
+    // here is zero upstream too)
     let tol = opt_3d_tol.max(EFF_ZERO);
     let tol_square = tol * tol;
     let scaled_zero =
@@ -3997,9 +3999,11 @@ pub fn base_is_degenerate_curve(
         };
         let zero = |d: &[[Vec3; 2]; 2]| {
             let speed_square = block_at(d, i, j).length_squared();
-            is_zero_to_tol(speed_square, tol_square)
-                || (is_zero_to_tol(speed_square, scaled_zero_square)
-                    && is_zero_to_tol(speed_square * (side * side), scaled_zero_square))
+            let within = |square: f64| {
+                is_zero_to_tol(speed_square, square)
+                    && is_zero_to_tol(speed_square * (side * side), square)
+            };
+            within(tol_square) || within(scaled_zero_square)
         };
         if d0.iter().all(zero) {
             // check sample points
