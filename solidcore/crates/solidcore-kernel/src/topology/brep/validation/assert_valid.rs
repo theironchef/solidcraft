@@ -381,7 +381,24 @@ pub fn check_brep_scoped(
     level: CheckLevel,
     scope: ValidityScope,
 ) -> Result<BrepCheck> {
-    Ok(check_brep_counted(k, b, level, scope)?.0)
+    Ok(check_brep_counted(k, b, level, scope, false)?.0)
+}
+
+/// (not upstream) [`check_brep_scoped`] of a B-rep nothing reads after the check but to name its
+/// entities by their order: a copy made to be checked. The check runs on `b` itself, where
+/// [`check_brep_scoped`] makes one more copy so that `b` keeps nothing of the check, and
+/// reports the same. `b` is left with what the check measured and linked.
+///
+/// # Errors
+///
+/// As [`check_brep`].
+pub fn check_brep_taken(
+    k: &mut Kernel,
+    b: &mut Brep,
+    level: CheckLevel,
+    scope: ValidityScope,
+) -> Result<BrepCheck> {
+    Ok(check_brep_counted(k, b, level, scope, true)?.0)
 }
 
 /// (not upstream) [`check_brep_scoped`] in full, the verify mode: with every memo and
@@ -596,6 +613,7 @@ fn check_brep_counted(
     b: &mut Brep,
     level: CheckLevel,
     scope: ValidityScope,
+    taken: bool,
 ) -> Result<(BrepCheck, usize)> {
     let naming = b.naming();
     if naming == NamingScheme::Unknown {
@@ -608,7 +626,7 @@ fn check_brep_counted(
     let recorded = b.geometry_owner_keys().clone();
     let keys =
         |e: EntityRef| crate::topology::owner_identity_of(naming, recorded.get(&e).copied(), e);
-    check_with_keys_counted(k, b, level, &keys, scope)
+    check_with_keys_counted(k, b, level, &keys, scope, taken)
 }
 
 /// The capi `smlib_brep_check(brep, level)`: [`validate_pointers`](super::validate_pointers) at `level` (its
@@ -653,25 +671,25 @@ pub fn check_brep_with_keys_scoped(
     keys: &dyn Fn(EntityRef) -> ObjectRef,
     scope: ValidityScope,
 ) -> Result<BrepCheck> {
-    Ok(check_with_keys_counted(k, b, level, keys, scope)?.0)
+    Ok(check_with_keys_counted(k, b, level, keys, scope, false)?.0)
 }
 
 /// [`check_brep_with_keys_scoped`], also saying how many `ValidatePointers` passes its
-/// `AssertValid` ran (0 or 1).
+/// `AssertValid` ran (0 or 1). With `taken`, nothing reads `b` after ([`check_brep_taken`]).
 fn check_with_keys_counted(
     k: &mut Kernel,
     b: &mut Brep,
     level: CheckLevel,
     keys: &dyn Fn(EntityRef) -> ObjectRef,
     scope: ValidityScope,
+    taken: bool,
 ) -> Result<(BrepCheck, usize)> {
     use crate::geom::check_memo;
-    let mut standing = standing_where_trims_lack(b)?;
+    let may_lack_trims = lacks_trims(b);
     // not upstream: the incremental check ([`crate::geom::check_memo`]): the geometric
     // tests of entities whose neighbourhoods passed them before are skipped, and a body
     // found valid with no report at all leaves its neighbourhoods clean
     let salt = check_memo::salt(k, scope == ValidityScope::Stitched);
-    let may_lack_trims = standing.is_some();
     // not upstream: with the memo on, a body that has its trims is checked on a copy too. A
     // check run on the body itself leaves there what it measured and linked (the gaps it caches
     // on the uses, its surfaces' owners), and one that skips the neighbourhoods an earlier check
@@ -679,10 +697,13 @@ fn check_with_keys_counted(
     // whether, and when, another check had met them: a design's checks run beside its
     // evaluation and share one memo, and the same design gave other last bits from one run to
     // the next. On the copy, `b` keeps nothing of any check, as it keeps nothing of one that
-    // builds missing trims (above).
-    if standing.is_none() && salt.is_some() {
-        standing = Some(b.clone_standing_for_self_keeping_definitions()?);
-    }
+    // builds missing trims (`standing_where_trims_lack`). A body the check takes is such a copy
+    // already.
+    let mut standing = if !taken && (may_lack_trims || salt.is_some()) {
+        Some(b.clone_standing_for_self_keeping_definitions()?)
+    } else {
+        None
+    };
     let stars = |b: &Brep, salt| {
         check_memo::Stars::of(b, salt, level.code(), |f| {
             !may_lack_trims || trims_present(b, f)
@@ -692,7 +713,8 @@ fn check_with_keys_counted(
         check_memo::begin(k, stars(standing.as_ref().unwrap_or(b), salt));
     }
     let stamps = salt.map(|_| standing.as_ref().unwrap_or(b).write_stamps());
-    let ran = match give_face_trims(k, standing.as_mut()) {
+    let trimmed = may_lack_trims.then(|| standing.as_mut().unwrap_or(&mut *b));
+    let ran = match give_face_trims(k, trimmed) {
         Ok(given) => check_once(
             k,
             standing.as_mut().unwrap_or(b),
@@ -863,12 +885,15 @@ pub fn assert_valid_scoped(
 ///
 /// Those of the copy's geometry copies.
 fn standing_where_trims_lack(b: &Brep) -> Result<Option<Brep>> {
-    for &f in b.face_list() {
-        if !trims_present(b, f) {
-            return Ok(Some(b.clone_standing_for_self_keeping_definitions()?));
-        }
+    if lacks_trims(b) {
+        return Ok(Some(b.clone_standing_for_self_keeping_definitions()?));
     }
     Ok(None)
+}
+
+/// Whether a face of `b` lacks its UV trim curves ([`trims_present`]).
+fn lacks_trims(b: &Brep) -> bool {
+    b.face_list().iter().any(|&f| !trims_present(b, f))
 }
 
 /// Whether face `f` of `b` has its UV trim curves; `false` where they cannot be looked up.
@@ -1483,7 +1508,7 @@ mod tests {
 
     /// `check_brep` of `b`, with how many `ValidatePointers` passes `AssertValid` ran.
     fn check_counting(k: &mut Kernel, b: &mut Brep) -> (BrepCheck, usize) {
-        check_brep_counted(k, b, CheckLevel::Level2, ValidityScope::Body).unwrap()
+        check_brep_counted(k, b, CheckLevel::Level2, ValidityScope::Body, false).unwrap()
     }
 
     /// The whole check, as the reports and statuses print.
@@ -1527,6 +1552,40 @@ mod tests {
                 format!("{b:?}") == before,
                 "a repeated check changed the body (memoize {memoize})"
             );
+        }
+    }
+
+    /// A body handed over to be checked ([`check_brep_taken`]) gets the report the check makes on
+    /// a copy: valid, with faces lacking their UV trims, and with a vertex moved off its edges.
+    #[test]
+    fn a_body_taken_by_the_check_is_reported_as_its_copy_is() {
+        let moved = || {
+            let (k, mut b) = checked_box(true);
+            let v = b.vertex_list()[0];
+            b.vertex_mut(v).unwrap().point.x += 0.01;
+            (k, b)
+        };
+        for (what, valid, (mut k, b)) in [
+            ("box", true, checked_box(true)),
+            ("no trims", true, box_and_cylinder(true)),
+            ("moved vertex", false, moved()),
+        ] {
+            for level in [CheckLevel::Level0, CheckLevel::Level1, CheckLevel::Level2] {
+                // two copies made alike: a check may leave gaps on the body it is asked about
+                let mut taken = crate::topology::brep::p3::brep_copy(&mut k, &b).unwrap();
+                let mut copied = crate::topology::brep::p3::brep_copy(&mut k, &b).unwrap();
+                let on_a_copy = check_brep(&mut k, &mut copied, level).unwrap();
+                let taken = check_brep_taken(&mut k, &mut taken, level, ValidityScope::Body);
+                assert_eq!(
+                    printed(&taken.unwrap()),
+                    printed(&on_a_copy),
+                    "{what} {level:?}"
+                );
+                assert!(
+                    valid || level == CheckLevel::Level0 || !on_a_copy.is_valid(),
+                    "{what}"
+                );
+            }
         }
     }
 
