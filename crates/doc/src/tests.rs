@@ -10353,13 +10353,13 @@ fn a_shell_outside_touching_blocks_has_every_wall() {
     let solids = 1_250_000.0;
     let cases = [
         // both blocks grown by 6, the small one's part inside the big one's wall counted once
-        ("outside", vec![], 112f64.powi(3) + 100.0 * 62.0 * 62.0 - solids),
+        ("outside", vec![], 112f64.det_powi(3) + 100.0 * 62.0 * 62.0 - solids),
         // the small block ends at its open end; the big one at its open top
-        ("outside", vec![end], 112f64.powi(3) + 94.0 * 62.0 * 62.0 - solids),
+        ("outside", vec![end], 112f64.det_powi(3) + 94.0 * 62.0 * 62.0 - solids),
         ("outside", vec![top], 112.0 * 112.0 * 106.0 + 100.0 * 62.0 * 62.0 - solids),
         // grown by 3, less each block's own space inside, 3 mm in from its faces
-        ("both", vec![], 106f64.powi(3) + 100.0 * 56.0 * 56.0 - 94f64.powi(3) - 94.0 * 44.0 * 44.0),
-        ("both", vec![end], 106f64.powi(3) + 97.0 * 56.0 * 56.0 - 94f64.powi(3) - 97.0 * 44.0 * 44.0),
+        ("both", vec![], 106f64.det_powi(3) + 100.0 * 56.0 * 56.0 - 94f64.det_powi(3) - 94.0 * 44.0 * 44.0),
+        ("both", vec![end], 106f64.det_powi(3) + 97.0 * 56.0 * 56.0 - 94f64.det_powi(3) - 97.0 * 44.0 * 44.0),
     ];
     for (direction, open, want) in cases {
         for parts in [[&big, &small], [&small, &big]] {
