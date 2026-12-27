@@ -129,6 +129,7 @@ fn meet(
         non_zero_tangents: false,
     };
     let [s1, s2] = surfaces;
+    let mut last = f64::INFINITY;
     for _ in 0..STEPS {
         k.check_cancelled(OP)?;
         let d1 = s1.evaluate(k, Point2::new(u[0], v[0]), 1, 1, flags)?;
@@ -150,7 +151,15 @@ fn meet(
         let du1 = (ab * rb - bb * ra) / det;
         let du2 = (aa * rb - ab * ra) / det;
         u = [u[0] + du1, u[1] + du2];
-        if du1.abs() + du2.abs() <= 4.0 * EFF_ZERO * (1.0 + u[0].abs() + u[1].abs()) {
+        // The two points' rounding moves `u` by `1 / sin` of the angle the directions meet at, so
+        // at a slight turn the steps stop shrinking above the bound a right angle's fall under
+        // (tangency-labs/solidcraft#42116).
+        let step = du1.abs() + du2.abs();
+        let settled = 4.0 * EFF_ZERO * (1.0 + u[0].abs() + u[1].abs());
+        let sine = (det / (aa * bb)).sqrt();
+        let shrinking = step < last;
+        last = step;
+        if step <= settled || (!shrinking && step * sine <= settled) {
             let uv = [Point2::new(u[0], v[0]), Point2::new(u[1], v[1])];
             let q1 = s1.evaluate_point(k, uv[0])?;
             let q2 = s2.evaluate_point(k, uv[1])?;
