@@ -6,10 +6,12 @@
 
 use solidcore::math::det;
 use solidcore_ops::blend::{blend, Blend, Corners};
+use solidcore_ops::prism::extrude_planar_regions;
 use solidcore_ops::{
     boolean::boolean, make_box, make_cone, make_cylinder, offset_faces, Body, BooleanOp,
     CheckLevel, Error,
 };
+use solidcore_record::{Loop2, Plane, Region2, Vec2, Vec3};
 
 /// The top of the plate every case stands on.
 const TOP: f64 = 12.0;
@@ -378,4 +380,80 @@ fn a_round_that_a_hole_opens_moves_when_it_is_picked_with_its_sides() {
         let grown = corner_rounded(grown, [40.0 + d, -d, DEEP / 2.0], 10.0 + d);
         same_volume(&format!("moved {d}"), &got, &drilled(grown, &[hole]));
     }
+}
+
+/// A block 10 by 20 by 30, the edge of its top along x at y = 0 cut off by a flat from 3 down to 4
+/// in, and upright holes through it, each `[x, y, radius]`, that come out at the top and cut into
+/// the slanted flat.
+fn slanted_corner(holes: &[[f64; 3]]) -> Body {
+    let side = Plane {
+        origin: Vec3::new(0.0, 0.0, 0.0),
+        x: Vec3::new(0.0, 0.0, 1.0),
+        y: Vec3::new(0.0, 1.0, 0.0),
+    };
+    let corners = [
+        [0.0, 0.0],
+        [27.0, 0.0],
+        [30.0, 4.0],
+        [30.0, 20.0],
+        [0.0, 20.0],
+    ];
+    let region = Region2 {
+        outer: Loop2::polygon(&corners.map(|[u, v]| Vec2::new(u, v))),
+        holes: vec![],
+    };
+    // the plane's normal is -x
+    let block = extrude_planar_regions(&side, &[region], -10.0, 0.0).unwrap();
+    holes.iter().fold(block, |b, &[x, y, r]| {
+        let bore = make_cylinder([x, y, -1.0], r, 32.0).unwrap();
+        joined(b, bore, BooleanOp::Subtract)
+    })
+}
+
+/// A slanted flat moved off a hole that cuts into it, past where the hole last touches it (0.6 out
+/// for the first): the hole then ends whole in the top beside. It was refused, and so was the move
+/// in, until the hole lies in the flat alone. The volume is the block less the corner's triangle and
+/// the holes, each as long as the flat or the top above it leaves it.
+#[test]
+fn a_slanted_flat_moves_off_a_hole_that_cuts_into_it() {
+    let one: &[[f64; 3]] = &[[5.0, 5.0, 2.0]];
+    let two: &[[f64; 3]] = &[[2.5, 4.0, 1.2], [7.5, 4.5, 1.5]];
+    for (holes, moves) in [
+        (
+            one,
+            &[0.5, 0.59, 0.6, 1.0, 2.0, 2.3, -0.5, -1.0, -2.0, -3.0][..],
+        ),
+        (two, &[0.3, 0.7, 1.0, 2.0, -0.5, -2.0][..]),
+    ] {
+        for &d in moves {
+            // the flat's normal is (0, -0.8, 0.6) off the edge, its foot on the side y = 0
+            let (down, back) = (3.0 - 1.25 * d, 4.0 - 5.0 / 3.0 * d);
+            let b = slanted_corner(holes);
+            let got = moved(b, [0.5, 2.0, 28.5], d)
+                .unwrap_or_else(|e| panic!("{} holes, {d}: {e}", holes.len()));
+            let high = |y: f64| 30.0 - (down * (1.0 - y / back)).max(0.0);
+            let bored: f64 = holes.iter().map(|&[_, y, r]| over_circle(y, r, high)).sum();
+            let want = 6000.0 - 5.0 * down * back - bored;
+            let volume = got.volume(1e-10).unwrap();
+            assert!(
+                (volume - want).abs() < 1e-5,
+                "{} holes, {d}: {volume} against {want}",
+                holes.len()
+            );
+            let faces = got.to_record().unwrap().0.faces.len();
+            assert_eq!(faces, 7 + holes.len(), "{} holes, {d}", holes.len());
+        }
+    }
+}
+
+/// The hole across the flat's edge beside others that do not reach the flat: those stay as they
+/// were.
+#[test]
+fn a_slanted_flat_moves_off_one_hole_among_others() {
+    let holes = [[5.0, 5.0, 2.0], [2.0, 14.0, 1.0], [6.0, 15.0, 2.5]];
+    let got = moved(slanted_corner(&holes), [0.5, 2.0, 28.5], 1.0).unwrap();
+    let area = std::f64::consts::PI * (4.0 + 1.0 + 6.25);
+    let want = 6000.0 - 5.0 * 1.75 * (7.0 / 3.0) - 30.0 * area;
+    let volume = got.volume(1e-10).unwrap();
+    assert!((volume - want).abs() < 1e-5, "{volume} against {want}");
 }

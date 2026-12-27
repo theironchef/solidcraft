@@ -1,18 +1,24 @@
-//! (not in the fork) Holes through a round, filled before the move and drilled again after it.
+//! (not in the fork) Holes through a round or across an edge of a moved flat face, filled before
+//! the move and drilled again after it.
 //!
 //! A hole through the bend of a flanged sheet opens on the bend's rounds, or cuts the lines where
 //! they meet the flat faces. A round cut so cannot be taken off and put back, so the move of the
 //! flat face was refused. The part as modelled, the move made before the hole was drilled, is the
 //! body with the hole filled, moved with its rounds following, and drilled again.
 //!
+//! A hole can also cut an edge between two flat faces, as one along a block does that comes out at
+//! an end and cuts into the slanted corner beside it. When the slanted face moves until the hole no
+//! longer reaches it, the hole's rim on the end face has to close, which the move cannot make. That
+//! part, too, is the block with the hole filled, moved and drilled again.
+//!
 //! Only after the move refuses, and only for a wall on one cylinder, at any angle, that meets the
-//! faces around it across no tangent edge and one of them curved. Each face it opens on is run on
-//! across the opening, on its own surface: the patch is bounded by the wall's edges there and,
-//! where the wall cut an edge between two of the faces in two, by the straight line or the arc that
-//! joins the pieces. Where the hole took the whole line on which a round touches a flat face, that
-//! line is laid again, and the edges beside it run on to its ends (tangency-labs/solidcraft#41611).
-//! The filled body drilled again where it stands must be the body as it was, in volume and number of
-//! faces, or the move stays refused.
+//! faces around it across no tangent edge, with one of them curved or an edge of a moved face cut
+//! in two by the wall. Each face it opens on is run on across the opening, on its own surface: the
+//! patch is bounded by the wall's edges there and, where the wall cut an edge between two of the
+//! faces in two, by the straight line or the arc that joins the pieces. Where the hole took the
+//! whole line on which a round touches a flat face, that line is laid again, and the edges beside it
+//! run on to its ends (tangency-labs/solidcraft#41611). The filled body drilled again where it
+//! stands must be the body as it was, in volume and number of faces, or the move stays refused.
 //!
 //! [`close_openings`] closes the openings of picked faces the same way, for good, by straight lines
 //! only.
@@ -89,7 +95,16 @@ struct Drill {
     attributes: Vec<Attribute>,
 }
 
-/// A hole through a round.
+/// The holes to fill.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holes {
+    /// Those that open on a curved face.
+    ThroughRounds,
+    /// Those too that cut an edge of a moved face where every face around them is flat.
+    AcrossMovedEdgesToo,
+}
+
+/// A hole through a round, or across an edge of a moved face.
 struct ThroughHole {
     wall: Vec<FaceId>,
     drill: Drill,
@@ -104,6 +119,8 @@ struct Closing {
     patches: Vec<(Surface, Vec<Curve>)>,
     /// One of the faces is curved.
     curved: bool,
+    /// The faces, by their places in `around`, whose common edges the wall cut in two.
+    parted: Vec<[usize; 2]>,
     /// The ends on the wall of the edges that an arc or a contact line laid again runs on.
     run_on_at: Vec<Point3>,
 }
@@ -674,8 +691,14 @@ fn lost_contacts(
     Ok(cuts.iter().all(Option::is_none).then_some(sides))
 }
 
-/// The hole through a round whose wall holds `start`, or `None` for anything else.
-fn through_hole(k: &Kernel, b: &mut Brep, start: FaceId, tol: f64) -> Result<Option<ThroughHole>> {
+/// The hole of the kinds `which` whose wall holds `start`, or `None` for anything else.
+fn through_hole(
+    k: &Kernel,
+    b: &mut Brep,
+    start: FaceId,
+    which: Holes,
+    tol: f64,
+) -> Result<Option<ThroughHole>> {
     let Some(cylinder) = cylinder_of(k, b, start, tol)? else {
         return Ok(None);
     };
@@ -720,11 +743,20 @@ fn through_hole(k: &Kernel, b: &mut Brep, start: FaceId, tol: f64) -> Result<Opt
     let Some(closing) = closing(k, b, &wall, &mouth, Some(&cylinder), tol)? else {
         return Ok(None);
     };
-    if !closing.curved {
-        return Ok(None);
-    }
     let marked =
         |b: &Brep, f: FaceId| FollowedBlendMark::has(b, Some(EntityRef::Face(f)), MARK_MOVED);
+    if !closing.curved {
+        let mut beside = closing.parted.iter().flatten();
+        let mut cuts_a_moved_edge = || {
+            beside.any(|&i| {
+                let same = closing.around.get(i);
+                same.is_some_and(|same| same.iter().any(|&f| marked(b, f)))
+            })
+        };
+        if which == Holes::ThroughRounds || !cuts_a_moved_edge() {
+            return Ok(None);
+        }
+    }
     if closing
         .around
         .iter()
@@ -835,6 +867,7 @@ fn closing(
             });
         }
     }
+    let parted = cuts.iter().map(|cut| cut.beside).collect();
     let mut alone: Vec<Cut> = Vec::new();
     let mut run_on_at = Vec::new();
     while let Some(one) = cuts.pop() {
@@ -915,14 +948,20 @@ fn closing(
         around,
         patches,
         curved,
+        parted,
         run_on_at,
     }))
 }
 
-/// The first hole through a round, in the order of the body's faces.
-fn first_through_hole(k: &Kernel, b: &mut Brep, tol: f64) -> Result<Option<ThroughHole>> {
+/// The first of the holes `which`, in the order of the body's faces.
+fn first_through_hole(
+    k: &Kernel,
+    b: &mut Brep,
+    which: Holes,
+    tol: f64,
+) -> Result<Option<ThroughHole>> {
     for f in all_faces(b, None)? {
-        match through_hole(k, b, f, tol) {
+        match through_hole(k, b, f, which, tol) {
             Ok(None) => {}
             Err(e) if !e.is_unported_or_cancelled() => {}
             r => return r,
@@ -1058,9 +1097,9 @@ impl Drill {
 }
 
 impl OffsetFacesExecutive {
-    /// (not in the fork) The move `how` of the faces marked moved, made with the holes through
-    /// rounds filled and drilled again after it. `None` where there is no such hole, one does not
-    /// fill, no round follows, or a drill does not go through.
+    /// (not in the fork) The move `how` of the faces marked moved, made with the holes `which`
+    /// filled and drilled again after it. `None` where there is no such hole, one does not fill, no
+    /// round follows though a hole goes through one, or a drill does not go through.
     ///
     /// # Errors
     ///
@@ -1069,11 +1108,14 @@ impl OffsetFacesExecutive {
         &mut self,
         k: &mut Kernel,
         b: &mut Brep,
+        which: Holes,
         distance: f64,
         tol: f64,
     ) -> Result<Option<()>> {
         let mut drills: Vec<Drill> = Vec::new();
-        while let Some(hole) = first_through_hole(k, b, tol)? {
+        let mut on_a_round = false;
+        while let Some(hole) = first_through_hole(k, b, which, tol)? {
+            on_a_round |= hole.closing.curved;
             let past = distance.abs() + hole.drill.cylinder.radius();
             let mut before = b.clone_standing_for_self()?;
             let faces = all_faces(b, None)?;
@@ -1103,7 +1145,7 @@ impl OffsetFacesExecutive {
         self.follow_with_picked(k, b, &moved, Vec::new(), Move::By { distance, tol }, tol)?;
         // the hole kept a round beside the moved faces from following, and with the hole filled
         // none follows: it would stay behind, beside a step
-        if self.followed == 0 {
+        if on_a_round && self.followed == 0 {
             return Ok(None);
         }
         for drill in drills.iter().rev() {
@@ -1120,7 +1162,8 @@ impl OffsetFacesExecutive {
     }
 
     /// (not in the fork) `first`, the refusal of the move of the faces marked moved, unless the
-    /// move can be made with the holes through rounds filled ([`Self::move_without_through_holes`]).
+    /// move can be made with the holes through rounds filled, or with those across the moved faces'
+    /// edges filled too ([`Self::move_without_through_holes`]).
     ///
     /// # Errors
     ///
@@ -1136,18 +1179,22 @@ impl OffsetFacesExecutive {
         let (refusal, reason, followed) = (self.refusal, self.reason.clone(), self.followed);
         self.refusal = OffsetFacesRefusal::None;
         self.reason.clear();
-        match b.with_rollback(
-            |b| self.move_without_through_holes(k, b, distance, tol),
-            |r| matches!(r, Ok(Some(()))),
-        ) {
-            Ok(Some(())) => Ok(()),
-            Err(e) if e.is_unported_or_cancelled() => Err(e),
-            Ok(None) | Err(_) => {
-                self.refusal = refusal;
-                self.reason = reason;
-                self.followed = followed;
-                Err(first)
+        for which in [Holes::ThroughRounds, Holes::AcrossMovedEdgesToo] {
+            match b.with_rollback(
+                |b| self.move_without_through_holes(k, b, which, distance, tol),
+                |r| matches!(r, Ok(Some(()))),
+            ) {
+                Ok(Some(())) => return Ok(()),
+                Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                Ok(None) | Err(_) => {
+                    self.refusal = OffsetFacesRefusal::None;
+                    self.reason.clear();
+                    self.followed = followed;
+                }
             }
         }
+        self.refusal = refusal;
+        self.reason = reason;
+        Err(first)
     }
 }

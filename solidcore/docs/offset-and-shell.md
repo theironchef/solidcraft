@@ -1089,6 +1089,16 @@ move is refused and the part stays as it was. Two cases still leave the round wh
 that is no round hole, and a hole that leaves a strip of the moved side beside the round, which is
 then a face of its own.
 
+**A hole across an edge of the moved face.** A hole along a block comes out at an end face and cuts
+into the slanted flat beside it, so its wall cuts the edge between the two in pieces. Once the flat
+has moved until the hole no longer reaches it, the hole's rim on the end face has to close to a whole
+circle, and on the way in the edge between the flat and the end leaves the hole. No extension of the
+faces that were there gives either. As for a hole through a round, the hole is filled on the faces
+round it, the flat moved and the hole drilled again along its own cylinder
+(`offset_faces/through_holes.rs`). Only for a hole right through on one cylinder, only where the
+filled body drilled again in place is the body as it was in volume and faces, and only after the move
+as it stands refuses.
+
 **A round that rests on an edge** (tangency-labs/solidcraft#42589). At a wall's foot, on a ledge
 narrower than the ball, the round is tangent to the wall alone and ends on the ledge's edge
 (`generic-blend.md`), so it is no blend that follows, and the move left it as it was, or cut or
