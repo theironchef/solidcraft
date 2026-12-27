@@ -125,6 +125,14 @@ union leaves such a copy apart. Left as copies, the other operand's edge along t
 to one copy only, the face sets flood across the other, and a union filling a notch beside the line
 lost a solid to the outside (refused by the leak check of §8).
 
+Where the line ends inside a face at both ends, that face has no loop for it (a pocket's flat wall
+tangent to a bore's wall, both ends of the pocket inside the bore's heights): there is one copy and
+nothing to glue. A tool with an edge along the line then draws it on the face, as a second edge
+beside the first. When a cut or an intersect takes a face off each of the two, they are glued just
+before B's faces are copied (`glue_touching_edges_cut_apart`, `merge/p4.rs`,
+tangency-labs/solidcraft#42143). Left apart, each kept one face, the piece cut off was never closed
+off from the rest, and the solid's region opened to the outside.
+
 **A solid folded onto one surface.** Where a face of one operand stands out of a face of the other
 by a hair, the pieces kept on the two sides of the hair bound a lens: a rod's round end, cut across
 by a cylinder a billionth of a millimetre thinner, leaves one 3e-4 wide and 1e-9 thick. Merging

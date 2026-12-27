@@ -20,8 +20,8 @@ use solidcore_ops::sweep::{
     extrude, join_arcs, revolve, sweep_placed, zone_tolerance, Curve, DraftCorner, Join, SweepFrame,
 };
 use solidcore_ops::{
-    blend, make_box, make_cone, make_sphere, session, Blend, Body, BooleanOp, CheckLevel, Contract,
-    Corners, Error, PointClass,
+    blend, make_box, make_cone, make_cylinder, make_sphere, session, Blend, Body, BooleanOp,
+    CheckLevel, Contract, Corners, Error, PointClass,
 };
 use solidcore_record::brep::{
     Brep as Record, Curve as RecordCurve, Curve2, Loop as RecordLoop, Surface,
@@ -5634,6 +5634,88 @@ fn a_cut_over_the_end_of_a_block_touching_itself_decides_the_pinched_end_face() 
         assert!(report.is_valid(), "{want}:\n{}", report.text);
         assert_eq!(body.solid_count().unwrap(), solids, "{want}");
         assert!(near(volume(&body), want), "{} vs {want}", volume(&body));
+    }
+}
+
+/// #42143: a 24 x 24 x 35 block with a bore of radius 2.7 along z, 33 deep, and beside it a
+/// pocket: a round of radius 5 about the bore less the 5.4 square that holds the bore, so each
+/// flat wall of the pocket touches the bore's wall along a line. The four pieces between the
+/// square and the bore, `(5.4^2 - pi 2.7^2) / 4` in section each, are then cut away one by one,
+/// and the last is also kept alone (an intersect). Where a line ends inside the bore's wall at
+/// both ends, no loop of that wall holds it, so the next cut drew it there a second time and the
+/// piece was never closed off from the rest: "the result of two solids keeps faces that bound no
+/// material".
+#[test]
+fn the_corners_between_a_bore_and_a_pocket_touching_it_are_cut_away() {
+    all_fixes();
+    let (r, round) = (2.7, 5.0);
+    let quarter = r * r * (1.0 - PI / 4.0);
+    let sized = |corner: [f64; 3], size: [f64; 3]| make_box(corner, size).unwrap();
+    // the piece `turn` quarter turns on: along one side of the square, the next, back on the bore
+    let corner = |turn: usize, from: f64, to: f64| {
+        let at = |x: f64, y: f64| match turn {
+            0 => [x, y, from],
+            1 => [-y, x, from],
+            2 => [-x, -y, from],
+            _ => [y, -x, from],
+        };
+        let line = |start, end| Curve::Line { start, end };
+        let [x, y, _] = at(0.0, 1.0);
+        let outline = [
+            line(at(r, 0.0), at(r, r)),
+            line(at(r, r), at(0.0, r)),
+            Curve::Arc {
+                center: [0.0, 0.0, from],
+                axis: [0.0, 0.0, -1.0],
+                reference: [x, y, 0.0],
+                radius: r,
+                start: 0.0,
+                end: PI / 2.0,
+            },
+        ];
+        let up = [0.0, 0.0, 1.0];
+        extrude(&outline, up, to - from, 0.0, DraftCorner::Curvature, true).unwrap()
+    };
+    // the pocket's heights, then the pieces': the pocket inside the bore's heights, open at the
+    // top, and deeper than the bore; the pieces past it, up to its ends, and between them
+    for ([floor, top], [from, to]) in [
+        ([-20.0, -5.0], [-33.0, -5.0]),
+        ([-20.0, -5.0], [-20.0, 0.0]),
+        ([-20.0, -5.0], [-18.0, -7.0]),
+        ([-20.0, -5.0], [-20.0, -5.0]),
+        ([-20.0, 0.0], [-33.0, -5.0]),
+        ([-34.0, -5.0], [-33.0, -5.0]),
+    ] {
+        let grade = |what: &str, b: &Body, want: f64| {
+            let what = format!("pocket {floor}..{top}, pieces {from}..{to}, {what}");
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "{what}:\n{}", report.text);
+            assert_eq!(b.solid_count().unwrap(), 1, "{what}");
+            assert!(near(volume(b), want), "{what}: {} vs {want}", volume(b));
+        };
+        let less = |a: Body, b: Body| boolean(a, b, BooleanOp::Subtract).unwrap().unwrap();
+        let deep = top - floor;
+        let bored = less(
+            sized([-12.0, -12.0, -35.0], [24.0, 24.0, 35.0]),
+            make_cylinder([0.0, 0.0, -33.0], r, 33.0).unwrap(),
+        );
+        let pocket = less(
+            make_cylinder([0.0, 0.0, floor], round, deep).unwrap(),
+            sized([-r, -r, floor - 1.0], [2.0 * r, 2.0 * r, deep + 2.0]),
+        );
+        let mut body = less(bored, pocket);
+        let mut want =
+            24.0 * 24.0 * 35.0 - PI * r * r * 33.0 - (PI * round * round - 4.0 * r * r) * deep;
+        grade("before", &body, want);
+        let piece = quarter * (to - from);
+        for turn in 0..4 {
+            let whole = round_tripped(&body);
+            let kept = boolean(whole, corner(turn, from, to), BooleanOp::Intersect);
+            grade(&format!("piece {turn}"), &kept.unwrap().unwrap(), piece);
+            body = less(body, corner(turn, from, to));
+            want -= piece;
+            grade(&format!("{} cut", turn + 1), &body, want);
+        }
     }
 }
 

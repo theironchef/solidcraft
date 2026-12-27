@@ -1089,6 +1089,50 @@ impl ManifoldIntersector for ManifoldKernelAdapter<'_> {
         })?
     }
 
+    fn glue_edge_copy(
+        &mut self,
+        kernels: &mut BooleanKernels<'_>,
+        primary: &mut Brep,
+        attributes: &mut AttributeStore,
+        surviving: EdgeId,
+        twin: EdgeId,
+    ) -> Result<()> {
+        use crate::boolean::topology_intersector::p1::IntersectorBrep;
+        use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
+        let orientation = if crate::topology::edge::start_vertex(primary, surviving)?
+            == crate::topology::edge::start_vertex(primary, twin)?
+        {
+            OrientType::Same
+        } else {
+            OrientType::Opposite
+        };
+        let edge = |e| Some(arena_pair::encode(EntityRef::Edge(e), false));
+        Context::with_notification_context(kernels.primary, |k, context| {
+            let mut pair = ArenaPair::new(
+                primary,
+                None,
+                &mut self.curves,
+                &mut self.extra_curves,
+                &mut self.records,
+                attributes,
+                cache_kernels(k, kernels.other.as_deref(), context),
+                context,
+                None,
+                self.keys,
+            );
+            pair.brep_glue_edges_general(
+                k,
+                arena_pair::brep_h(0),
+                edge(surviving),
+                orientation,
+                0.0,
+                true,
+                edge(twin),
+                None,
+            )
+        })?
+    }
+
     fn close_intersection_loop(
         &mut self,
         kernels: &mut BooleanKernels<'_>,

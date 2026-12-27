@@ -459,6 +459,17 @@ pub trait ManifoldIntersector {
         from: (EdgeId, EdgeId),
         to: (EdgeId, EdgeId),
     ) -> Result<()>;
+    /// Not upstream (#42143): glues the B-rep's edge `twin` into its edge `surviving`, a copy of
+    /// it between the same vertices (`GlueEdgesGeneral` with no gap and region nesting, as the
+    /// merge glues two copies of an imprinted edge). `twin` must have no mate.
+    fn glue_edge_copy(
+        &mut self,
+        kernels: &mut BooleanKernels<'_>,
+        primary: &mut Brep,
+        attributes: &mut AttributeStore,
+        surviving: EdgeId,
+        twin: EdgeId,
+    ) -> Result<()>;
     /// Reset `m_bTopologyDeleted` before attempting to close a single vertex.
     fn clear_topology_deleted(&mut self);
     /// Current `m_bTopologyDeleted`, including changes during a failed close.
@@ -1825,6 +1836,71 @@ fn remate_edges_beside(
         // rounded up (`docs/validity-and-tolerances.md` §8: a constructed gap sets the tolerance
         // to its proved bound).
         edge::set_tolerance(primary, to.0, gap * (1.0 + 2.0 * f64::EPSILON), true, true)?;
+    }
+    Ok(())
+}
+
+/// Not upstream (#42143): glues the two copies of a line along which the primary solid touches
+/// itself inside one of its faces, where the operation takes a face off each of them.
+///
+/// A pocket whose flat side is tangent to a bore's wall touches that wall along a line. Where the
+/// line ends inside the wall, no loop of the wall holds it
+/// ([`remove_slit_loops_where_solids_touch`](crate::topology::brep::p3::remove_slit_loops_where_solids_touch)),
+/// so [`glue_self_touching_edges`](crate::boolean::api_brep::glue_self_touching_edges) finds no
+/// copy to glue before the merge. A tool with an edge along the line then splits the wall there,
+/// and the primary has two edges at one place: a common edge between the two parts of the wall,
+/// and the pocket's own ([`edges_beside`]). A cut between the wall and the pocket takes one face
+/// off each, so each was left with one face, and the region of the piece cut away, never closed
+/// off from the rest, opened the whole solid to the outside.
+///
+/// Only a pair that would be left so is glued: at each of the two edges one face is kept and one
+/// deleted, no face of the other operand is copied to the common edge (one mated with a face of
+/// the primary is not copied), and the edge beside it has no mate. The faces of the two are
+/// distinct, and their curves are proved within the B-rep's tolerance of each other
+/// ([`coincidence_bound`](crate::boolean::api_brep::coincidence_bound)), as every copy glued
+/// before the merge.
+///
+/// # Errors
+///
+/// The B-rep walks'; those of the glue.
+fn glue_touching_edges_cut_apart(
+    kernels: &mut BooleanKernels<'_>,
+    primary: &mut Brep,
+    other: &Brep,
+    intersector: &mut impl ManifoldIntersector,
+    attributes: &mut AttributeStore,
+    faces: &Faces,
+) -> Result<()> {
+    let halved = |b: &Brep, e: EdgeId| -> Result<bool> {
+        let around = edge::faces(b, e, None)?;
+        Ok(around.len() == 2 && around.iter().filter(|f| faces.delete.contains(f)).count() == 1)
+    };
+    let (edges, other_edges) = intersector.common_edges(primary, other)?;
+    for (e, oe) in edges.into_iter().zip(other_edges) {
+        kernels.primary.check_cancelled(OP)?;
+        let copied = edge::faces(other, oe, None)?
+            .iter()
+            .any(|&f| faces.other_keep.contains(&f) && intersector.other_face_mate(f).is_none());
+        if copied || !halved(primary, e)? {
+            continue;
+        }
+        let tol = primary.tolerance();
+        for beside in edges_beside(&*kernels.primary, primary, e)? {
+            if intersector.edge_mate(beside).is_some() || !halved(primary, beside)? {
+                continue;
+            }
+            let (a, b) = (primary.edge(e)?, primary.edge(beside)?);
+            let (Some(ca), Some(cb)) = (a.curve.as_ref(), b.curve.as_ref()) else {
+                continue;
+            };
+            // written so that a NaN bound or tolerance refuses
+            if crate::boolean::api_brep::coincidence_bound(ca, &a.interval, cb, &b.interval)
+                .is_some_and(|d| d <= tol)
+            {
+                intersector.glue_edge_copy(kernels, primary, attributes, e, beside)?;
+                break;
+            }
+        }
     }
     Ok(())
 }
@@ -5404,6 +5480,7 @@ fn editing_stages(
             BooleanOperation::Union | BooleanOperation::Difference | BooleanOperation::Intersection
         ) {
             remate_edges_beside(kernels, primary, other, intersector, attributes, faces)?;
+            glue_touching_edges_cut_apart(kernels, primary, other, intersector, attributes, faces)?;
         }
         make_other_faces(
             kernels,
