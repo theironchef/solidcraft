@@ -151,28 +151,52 @@ fn the_recorded_wall_s_round_past_the_wall_overflows() {
     }
 }
 
-/// Both rounds past the ledge's 3 mm on the record body (solidcraft#12342, case 2): the wall's
-/// round is trimmed at its crease ([`trimmed_at_its_crease`]) and the ledge's takes its whole
-/// corner over its 10 mm, the part of it under the wall taken off by the wall's round above.
-/// The two take material in z apart, so their volumes add. It failed with status 1001: the
-/// wall's foot edge on the ledge's top (x = 20, z = -40) was imprinted, then split by the
+/// Both rounds past the ledge's 3 mm on the record body (solidcraft#12342, case 2): the two edges
+/// share no vertex, so the wall's round is the one it gets alone. It keeps the wall's inner edge
+/// ([`keeping_the_inner_edge`], tangency-labs/solidcraft#41895), or rolling past
+/// (`EdgeOverflow::RollPast`) is trimmed at its crease ([`trimmed_at_its_crease`]). The ledge's
+/// takes its whole corner over its 10 mm, the part of it under the wall taken off by the wall's
+/// round above. The two take material in z apart, so their volumes add. It failed with status
+/// 1001: the wall's foot edge on the ledge's top (x = 20, z = -40) was imprinted, then split by the
 /// ledge round's end arc, and only one piece kept the imprinted edge. On the record body it
 /// was the piece past the arc, so the piece from the wall's rail to the arc, which fences the
 /// ledge's top from what the wall's round takes off, was not imprinted: the trim took every
 /// face. The same L made from boxes kept the other piece and built.
 #[test]
 fn the_recorded_wall_and_ledge_past_the_ledge_build() {
+    type Volume = fn(f64) -> f64;
+    let ways: [(EdgeOverflow, Volume); 2] = [
+        (EdgeOverflow::default(), keeping_the_inner_edge),
+        (EdgeOverflow::RollPast, trimmed_at_its_crease),
+    ];
     for r in [4.5, 5.0, 6.0] {
-        let b = recorded_stepped_wall();
-        let edges = [edge_at(&b, WALL), edge_at(&b, LEDGE)];
-        blend(&b, Blend::Round, &edges, &[r], &[], Corners::Filled)
-            .unwrap_or_else(|e| panic!("r {r}: {e}"));
-        let report = b.check(CheckLevel::All).unwrap();
-        assert!(report.is_valid(), "r {r}: {report}");
-        let v = volume(&b);
-        let ledge = (1.0 - std::f64::consts::FRAC_PI_4) * r * r * 10.0;
-        let want = trimmed_at_its_crease(r) - ledge;
-        assert!((v - want).abs() <= 1e-9 * v, "r {r}: {v} against {want}");
+        for (edge_overflow, wall) in ways {
+            let b = recorded_stepped_wall();
+            let edges = [edge_at(&b, WALL), edge_at(&b, LEDGE)];
+            let options = BlendOptions {
+                edge_overflow,
+                ..Default::default()
+            };
+            blend_with(
+                &b,
+                Blend::Round,
+                &edges,
+                &[r],
+                &[],
+                Corners::Filled,
+                options,
+            )
+            .unwrap_or_else(|e| panic!("r {r} {edge_overflow:?}: {e}"));
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "r {r} {edge_overflow:?}: {report}");
+            let v = volume(&b);
+            let ledge = (1.0 - std::f64::consts::FRAC_PI_4) * r * r * 10.0;
+            let want = wall(r) - ledge;
+            assert!(
+                (v - want).abs() <= 1e-9 * v,
+                "r {r} {edge_overflow:?}: {v} against {want}"
+            );
+        }
     }
 }
 
