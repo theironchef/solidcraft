@@ -5203,9 +5203,9 @@ pub enum FilletTurn {
     Auto,
 }
 
-/// What a lone constant round, or a lone chamfer of equal distances (#36390), bigger than a face
-/// beside its edge does at that face's far edge (#30466): keep it, or roll past it on the face
-/// continued and swallow it.
+/// What a constant round that meets no other round of its fillet (#41895), or a lone chamfer of
+/// equal distances (#36390), bigger than a face beside its edge does at that face's far edge
+/// (#30466): keep it, or roll past it on the face continued and swallow it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FilletOverflow {

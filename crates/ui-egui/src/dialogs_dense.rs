@@ -1497,13 +1497,18 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
             }
             if !*chamfer && !full_round {
                 // Greyed where it has no effect yet: a fillet other than a constant round of the
-                // radius asked, or several edges picked at once, rolls past (#30612, #30568). It
-                // still saves `keep_edges`, so the fillet keeps the edge once those land.
+                // radius asked rolls past (#30612). It still saves `keep_edges`, so the fillet
+                // keeps the edge once those land. Of several edges, those whose rounds meet no
+                // other keep it too (#41895); the tip says that the others roll past.
                 // (not an option `fillet_option_applies` drops: a fillet's saved `overflow` is
                 // always sent, so editing it never changes its choice)
                 let lone = lone_fillet_edge(&app.session, selection::items(&d.inputs, 0), between);
-                let applies = keep_edges_applies(&d.extra) && lone;
-                let help = if applies { tr!("ui.fillet_keep_edges_tip") } else { tr!("ui.fillet_keep_edges_not_yet") };
+                let applies = keep_edges_applies(&d.extra);
+                let help = match (applies, lone) {
+                    (true, true) => tr!("ui.fillet_keep_edges_tip"),
+                    (true, false) => tr!("ui.fillet_keep_edges_several_tip"),
+                    (false, _) => tr!("ui.fillet_keep_edges_not_yet"),
+                };
                 options.push(Field::toggle("keep_edges", "Keep Edges", &mut keep_edges).enabled(applies).with_help(help));
             }
             options.push(Field::toggle("preview", "Preview", &mut d.preview_enabled).with_help(tr!("ui.fillet_options_tip")));

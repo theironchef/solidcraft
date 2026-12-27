@@ -430,7 +430,7 @@ fn round_the_slanted_chain(b: &Body, r: f64) -> Result<Blended> {
     ];
     let edges = pick::edges(b, &picked, 1e-3).unwrap().unwrap();
     assert_eq!(edges.len(), 3, "r {r}");
-    blend(b, Blend::Round, &edges, &[r; 3], &[], Corners::Filled)
+    blend(b, Blend::Round, &edges, &[r; 4], &[], Corners::Filled)
 }
 
 /// T-4583: the ball of radius r on the top edge, at its point with y = `y_e`, touches the strip's
@@ -2151,7 +2151,7 @@ fn a_short_edge_between_two_mitred_blends_is_swallowed_by_their_bands() {
             Blend::Round
         };
         let label = format!("{kind:?} {r} on a cut of {c}");
-        blend(&b, kind, &edges, &[r; 3], &[], Corners::Filled)
+        blend(&b, kind, &edges, &[r; 4], &[], Corners::Filled)
             .unwrap_or_else(|e| panic!("{label}: {e:?}"));
         let report = b.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{label}: {report}");
@@ -2274,6 +2274,158 @@ fn a_round_wider_than_a_low_step_keeps_its_foot_or_rolls_past_it_onto_the_floor(
             );
         }
     }
+}
+
+/// tangency-labs/solidcraft#41895: the round of a window's upright front edge, `r` wide beside a
+/// strip `w` narrower than that, keeps the block's side edge as it does alone, whatever other
+/// edges it does not meet are rounded with it: the window's other side, the block's far edge, its
+/// top edge, or the like round past another window. It takes [`step_round_taken`] of the strip
+/// (the ball tangent to the window's wall and through the side edge), each other round the
+/// corner's `(1 - pi / 4) r^2`. Asked to roll past, or with the side edge itself or an edge that
+/// meets it at the window's corner picked too, nothing is kept beside the others.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form areas, not ops geometry
+fn a_round_beside_a_window_keeps_the_side_edge_whatever_else_is_picked() {
+    all_fixes();
+    // a block 40 x 30 x 80 with a window through it from front to back, x from w to 25 and z from
+    // 25 to 50; a second window over it, from 15 to w short of the far side and z from 55 to 70
+    let window = |x: [f64; 2], z: [f64; 2]| {
+        make_box([x[0], -5.0, z[0]], [x[1] - x[0], 40.0, z[1] - z[0]]).unwrap()
+    };
+    let (far, top, right) = ([40.0, 0.0, 40.0], [20.0, 0.0, 80.0], [25.0, 0.0, 37.5]);
+    for (w, r) in [(3.0, 5.0), (0.4, 1.0), (1.9, 2.0), (4.0, 5.5)] {
+        let mut b = make_box([0.0; 3], [40.0, 30.0, 80.0]).unwrap();
+        b = with_tool(b, window([w, 25.0], [25.0, 50.0]), BooleanOp::Subtract);
+        b = with_tool(
+            b,
+            window([15.0, 40.0 - w], [55.0, 70.0]),
+            BooleanOp::Subtract,
+        );
+        let before = b.volume(1e-12).unwrap();
+        let (left, other) = ([w, 0.0, 37.5], [40.0 - w, 0.0, 62.5]);
+        let corner = (1.0 - std::f64::consts::FRAC_PI_4) * r * r;
+        for keep in [true, false] {
+            let strip = step_round_taken(r, w, keep);
+            for (what, picks, taken, kept) in [
+                ("alone", vec![left], 25.0 * strip, 0),
+                ("both sides", vec![left, right], 25.0 * (strip + corner), 1),
+                (
+                    "both, the right first",
+                    vec![right, left],
+                    25.0 * (strip + corner),
+                    1,
+                ),
+                ("two windows", vec![left, other], 40.0 * strip, 1),
+                (
+                    "two windows and more",
+                    vec![right, other, left],
+                    40.0 * strip + 25.0 * corner,
+                    1,
+                ),
+                (
+                    "and the top",
+                    vec![left, top],
+                    25.0 * strip + 40.0 * corner,
+                    1,
+                ),
+            ] {
+                let label = format!("w {w} r {r} keep {keep} {what}");
+                let made = b.copy().unwrap();
+                let edges: Vec<usize> = picks.iter().map(|&at| edge_at(&made, at)).collect();
+                let options = BlendOptions {
+                    edge_overflow: if keep {
+                        EdgeOverflow::KeepEdges
+                    } else {
+                        EdgeOverflow::RollPast
+                    },
+                    ..BlendOptions::default()
+                };
+                let counted = lone_rounds_kept();
+                let sizes = vec![r; edges.len()];
+                let blended = blend_with(
+                    &made,
+                    Blend::Round,
+                    &edges,
+                    &sizes,
+                    &[],
+                    Corners::Filled,
+                    options,
+                )
+                .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+                assert_eq!(blended.dropped, vec![false; picks.len()], "{label}");
+                assert_eq!(
+                    lone_rounds_kept() - counted,
+                    u64::from(keep) * kept,
+                    "{label}"
+                );
+                let report = made.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{label}: {report}");
+                let want = before - taken;
+                let got = made.volume(1e-12).unwrap();
+                assert!(
+                    (got - want).abs() < 1e-9 * want,
+                    "{label}: volume {got} vs {want}"
+                );
+            }
+        }
+        // the far edge of the second window's strip is asked itself: it gets its own round, or the
+        // blend is refused, but the edge is not kept beside it
+        let made = b.copy().unwrap();
+        let edges = [edge_at(&made, other), edge_at(&made, far)];
+        let counted = lone_rounds_kept();
+        let _ = blend(&made, Blend::Round, &edges, &[r, r], &[], Corners::Filled);
+        assert_eq!(
+            lone_rounds_kept(),
+            counted,
+            "w {w} r {r}: the side edge too"
+        );
+    }
+}
+
+/// #41895, with a line across the front and the window's wall (tangency-labs/solidcraft#39728)
+/// that cuts both picked edges in two: the two pieces of one are one round, which keeps the side edge
+/// beside the round of the window's other side too.
+#[test]
+#[allow(clippy::disallowed_methods)] // closed-form areas, not ops geometry
+fn a_split_edge_s_round_keeps_the_side_edge_beside_another() {
+    all_fixes();
+    let (w, r) = (3.0, 5.0);
+    let block = make_box([0.0; 3], [40.0, 30.0, 80.0]).unwrap();
+    let window = make_box([w, -5.0, 25.0], [25.0 - w, 40.0, 25.0]).unwrap();
+    let b = with_tool(block, window, BooleanOp::Subtract);
+    let before = b.volume(1e-12).unwrap();
+    let (_, order) = b.to_record().unwrap();
+    let faces: Vec<usize> = [[20.0, 0.0, 10.0], [w, 10.0, 37.0]]
+        .iter()
+        .map(|&at| b.face_at(&order, at, 1e-6).unwrap().unwrap())
+        .collect();
+    let line = solidcore_ops::split::Tool {
+        surface: solidcore_record::brep::Surface::Plane {
+            origin: [0.0, 0.0, 36.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 1.0, 0.0],
+        },
+        domain: [[-100.0, 100.0], [-100.0, 100.0]],
+    };
+    let (b, _) = solidcore_ops::split::split_faces(&b, &order, &faces, &[line])
+        .unwrap()
+        .unwrap();
+    let edges: Vec<usize> = [
+        [w, 0.0, 30.0],
+        [25.0, 0.0, 42.0],
+        [w, 0.0, 42.0],
+        [25.0, 0.0, 30.0],
+    ]
+    .iter()
+    .map(|&at| edge_at(&b, at))
+    .collect();
+    assert_ne!(edges[0], edges[2], "the line cuts the edge");
+    blend(&b, Blend::Round, &edges, &[r; 4], &[], Corners::Filled).unwrap();
+    assert!(b.check(CheckLevel::All).unwrap().is_valid());
+    let corner = (1.0 - std::f64::consts::FRAC_PI_4) * r * r;
+    let want = before - 25.0 * (step_round_taken(r, w, true) + corner);
+    let got = b.volume(1e-12).unwrap();
+    assert!((got - want).abs() < 1e-9 * want, "volume {got} vs {want}");
 }
 
 /// SolidCraft #36045: a round on a block's upright edge, wide enough to reach over a boss that

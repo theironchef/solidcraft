@@ -39277,7 +39277,7 @@ fn eval_feature(
         eval_feature_kind(doc, vals, f, st, warning, import_report, repair, heal, prepared_meshes, prepared_import, previous_import, history, sources)
     };
     // Rolled past only where keeping the edges changed what the kernel did: where none of its
-    // blends kept edges (a round of several edges rolls past whatever is asked), the blends
+    // blends kept edges (rounds that meet each other roll past whatever is asked), the blends
     // rolling past are the ones that just failed, step for step, and fail the same way.
     // A Chamfer is always built again: the kernel counts what this thread kept, and a chamfer over
     // several bodies blends them on others.

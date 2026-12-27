@@ -1,0 +1,1 @@
+blend: a round wider than the face beside it keeps that face's far edge when other edges that it does not meet are rounded with it, as when it is rounded alone (#41895)

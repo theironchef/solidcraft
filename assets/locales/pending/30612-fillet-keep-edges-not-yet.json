@@ -1,9 +1,9 @@
 {
   "en": {
-    "ui.fillet_keep_edges_not_yet": "Not yet for variable, chord-width or curvature fillets, a reduced or tapered radius, or several edges at once: those roll past the edge for now."
+    "ui.fillet_keep_edges_not_yet": "Not yet for variable, chord-width or curvature fillets, or a reduced or tapered radius: those roll past the edge for now."
   },
   "de": {
-    "ui.fillet_keep_edges_not_yet": "Noch nicht für variable, Sehnen- oder Krümmungsverrundungen, einen verkleinerten oder verjüngten Radius oder mehrere Kanten auf einmal: Diese laufen vorerst über die Kante hinaus."
+    "ui.fillet_keep_edges_not_yet": "Noch nicht für variable, Sehnen- oder Krümmungsverrundungen oder einen verkleinerten oder verjüngten Radius: Diese laufen vorerst über die Kante hinaus."
   },
   "ko": {
     "ui.fillet_keep_edges_not_yet": "가변, 현 길이, 곡률 필렛, 줄이거나 테이퍼된 반지름, 여러 모서리를 한 번에 선택한 경우에는 아직 지원되지 않습니다. 지금은 모서리를 지나 굴러갑니다."

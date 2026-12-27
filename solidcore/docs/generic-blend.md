@@ -1233,12 +1233,18 @@ leaned into a cone. Along a
 straight edge the round is still an exact cylinder of the asked radius, its axis `r` from the kept
 face and `r` from the rim.
 
-This is built for a lone round along a straight edge between planes, or along a circular edge
+This is built for a round that meets no other along a straight edge between planes, or along a circular edge
 between a plane square to its axis and a coaxial cylinder, whose ends are cut by planes
 (`crate::blend::fillet_outline`). A round that passes the rim within the tolerance, or whose rail
 stays on its wall, a round wider than both its faces (no ball tangent to one face and through
-the other's rim), and every other configuration (a round of several, curved end faces) is trimmed
+the other's rim), and every other configuration (rounds that meet at a corner, curved end faces) is trimmed
 at its crease as above. Tests: `round_past_its_wall_on_the_continued_wall.rs`.
+
+A round picked together with others keeps the rim as it does alone where no other picked edge
+ends at a vertex of its own and the rim is not picked itself (tangency-labs/solidcraft#41895,
+`keeping_far_edges` in solidcore-ops): each such round is built in a turn of its own, then the
+others together. Where a turn is refused, all are built in one pass and roll past, as above. Test:
+`blend_room.rs` `a_round_beside_a_window_keeps_the_side_edge_whatever_else_is_picked`.
 
 A round or chamfer of a whole circular rim between a plane square to its axis and a coaxial
 cylinder, wider than one of the two faces whose far side is a concave coaxial circle (a short

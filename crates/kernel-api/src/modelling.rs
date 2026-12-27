@@ -41,8 +41,8 @@ pub enum FilletTurn {
     MitreFirst,
 }
 
-/// What a lone constant-radius round bigger than a face beside its edge does at that face's far
-/// edge (#30466).
+/// What a constant-radius round bigger than a face beside its edge does at that face's far edge
+/// (#30466), where it meets no other round of its fillet (#41895). Rounds that meet roll past.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FilletOverflow {
     /// The round keeps the far edge: the ball stays tangent to the other face and passes

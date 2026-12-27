@@ -32,6 +32,7 @@
 //! |------|----------|
 //! | [`outline_supports`] | none (solidcore-native) |
 //! | [`rims_of_face`] | none (solidcore-native) |
+//! | [`far_edges_kept`] | none (solidcore-native) |
 //!
 //! Deviations: none of upstream's; there is no recursion.
 
@@ -44,6 +45,7 @@ use crate::geom::extent2d::Extent2d;
 use crate::kernel::Kernel;
 use crate::math::{det, Point2, Point3, Vec3, EFF_ZERO};
 use crate::nurbs::knots::Side as KnotSide;
+use crate::prism::measure::outward_is_natural;
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
@@ -777,6 +779,67 @@ pub fn outline_supports(
         *support = Some(tangent);
     }
     Ok(Some(supports))
+}
+
+/// The far edges of its faces that a constant round of `radius` along the convex edge `filleted`
+/// of a solid keeps where it is asked alone: those its ball touches ([`outline_supports`]).
+/// Empty where the round does not end on the body's outline.
+///
+/// # Errors
+///
+/// Those of the topology queries and of [`outline_supports`].
+pub fn far_edges_kept(
+    k: &Kernel,
+    target: &mut Brep,
+    filleted: EdgeId,
+    radius: f64,
+    tangency_tol_rad: f64,
+) -> Result<Vec<EdgeId>> {
+    let mut kept = Vec::new();
+    let &[f, g] = edge::faces(target, filleted, None)?.as_slice() else {
+        return Ok(kept);
+    };
+    if is_concave_edge(k, target, filleted)? {
+        return Ok(kept);
+    }
+    let mut offsets = [0.0; 2];
+    for (offset, face) in offsets.iter_mut().zip([f, g]) {
+        // the ball lies in the material, behind the face
+        let Some(natural) = outward_is_natural(target, face) else {
+            return Ok(kept);
+        };
+        *offset = if natural { -radius } else { radius };
+    }
+    let Some(supports) =
+        outline_supports(k, target, filleted, [f, g], offsets, tangency_tol_rad)?
+    else {
+        return Ok(kept);
+    };
+    let tol = target.tolerance();
+    for (support, face) in supports.iter().zip([f, g]) {
+        let Some(support) = support else {
+            continue;
+        };
+        // the support meets the face in the rim alone
+        for e in face_p4::edges(target, face, None, false, None)? {
+            if e == filleted {
+                continue;
+            }
+            let Some(curve) = edge::curve(target, e)? else {
+                continue;
+            };
+            let at = curve.evaluate_point(k, edge::interval(target, e)?.evaluate(0.5))?;
+            let domain = support.natural_uv_domain_with_nurb(k)?;
+            let dropped =
+                support.drop_point::<NoObject>(k, at, &domain, &DropPointOptions::default())?;
+            if dropped.success
+                && support.evaluate_point(k, dropped.result_uv)?.distance(at) <= tol
+            {
+                kept.push(e);
+            }
+        }
+    }
+    Ok(kept)
 }
 
 /// The surface tangent to the ball along a rim at `rim` (in the section), whose normal there

@@ -58,8 +58,8 @@ impl Blend {
     }
 }
 
-/// What a lone constant round bigger than a face beside its edge does at that face's far edge
-/// (#30466), for every blend made on this thread while an [`OverflowScope`] is held: with none
+/// What a constant round that meets no other, bigger than a face beside its edge, does at that
+/// face's far edge (#30466, #41895), for every blend made on this thread while an [`OverflowScope`] is held: with none
 /// held, [`Overflow::RollPast`], as blends were built before the choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overflow {

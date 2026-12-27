@@ -1,0 +1,8 @@
+{
+  "en": {
+    "ui.fillet_keep_edges_several_tip": "Each round bigger than a face beside its edge ends on that face's far edge, so the edge and the face beyond it stay where they are. Rounds that meet at a corner still roll past it. Off: all of them roll past the edge and swallow it."
+  },
+  "de": {
+    "ui.fillet_keep_edges_several_tip": "Jede Rundung, die größer ist als eine Fläche neben ihrer Kante, endet an der fernen Kante dieser Fläche, sodass die Kante und die Fläche dahinter bleiben, wo sie sind. Rundungen, die sich an einer Ecke treffen, laufen weiterhin darüber hinaus. Aus: Alle laufen über die Kante hinaus und verschlucken sie."
+  }
+}

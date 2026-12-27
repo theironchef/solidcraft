@@ -318,7 +318,8 @@ pub use solidcraft_kernel_api::FilletTurn;
 
 /// Every fillet this thread makes takes `overflow` until the returned scope is dropped (with
 /// none held, [`FilletOverflow::RollPast`], as fillets were built before the choice, #30466):
-/// what a lone round bigger than a face beside its edge does at that face's far edge.
+/// what a round that meets no other, bigger than a face beside its edge, does at that face's far
+/// edge.
 pub fn fillet_overflow_scope(overflow: FilletOverflow) -> solidcraft_smlib::OverflowScope {
     solidcraft_smlib::overflow_scope(match overflow {
         FilletOverflow::KeepEdges => solidcraft_smlib::Overflow::KeepEdges,
@@ -358,8 +359,9 @@ pub fn fillet(body: &Body, edges: &[Vec3], radius: f64) -> Result<Body> {
 pub(crate) fn fillet_turning(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTurn) -> Result<Body> {
     let _span = solidcraft_profile::span("kernel", "fillet");
     body.require_brep("fillet")?;
+    let kept = solidcore_ops::lone_rounds_kept();
     let out = crate::blend_smlib::fillet(body, edges, radius, turn).and_then(|b| closed(body, b));
-    unless_overlapping(body, edges, radius, out)
+    unless_overlapping(body, edges, radius, kept, out)
 }
 
 /// [`fillet`], its rounds turning at side edges as `turn` says, with the picks whose edges are
@@ -378,8 +380,9 @@ pub fn fillet_removing(body: &Body, edges: &[Vec3], radius: f64, turn: FilletTur
     op.note("picks", &edges.len());
     op.note("radius", &radius);
     op.note("turn", &format_args!("{turn:?}"));
+    let kept = solidcore_ops::lone_rounds_kept();
     let out = then_at_end_rims(|| fillet_or_in_turn(body, edges, radius, turn));
-    let out = unless_overlapping(body, edges, radius, out);
+    let out = unless_overlapping(body, edges, radius, kept, out);
     op.end(&out);
     out
 }
@@ -479,12 +482,15 @@ fn last_try<T>(built: Result<T>) -> Result<Option<T>> {
 /// cannot be built: then a refusal as too large, whether the blend gave a body or failed some
 /// other way, so that the search for the largest radius that fits goes below it. A refusal the
 /// blend already made as too large stays. Work cancelled before or during the proof is the cancel.
-fn unless_overlapping<T>(body: &Body, edges: &[Vec3], radius: f64, out: Result<T>) -> Result<T> {
+/// Nothing is proved of a body the blend gave with rounds that keep the far edges of their faces
+/// ([`solidcore_ops::lone_rounds_kept`], `kept` before the blend): those take less.
+fn unless_overlapping<T>(body: &Body, edges: &[Vec3], radius: f64, kept: u64, out: Result<T>) -> Result<T> {
     let out = match out {
         Err(e @ KernelError::TooLarge(_)) => return Err(e),
         out => out,
     };
-    let overlap = !cancelled() && rounds_overlap(body, edges, radius);
+    let keeps = out.is_ok() && solidcore_ops::lone_rounds_kept() != kept;
+    let overlap = !keeps && !cancelled() && rounds_overlap(body, edges, radius);
     let stopped = cancelled();
     match out {
         Err(e) if stopped && e.to_string().contains("cancelled") => Err(e),
@@ -497,9 +503,8 @@ fn unless_overlapping<T>(body: &Body, edges: &[Vec3], radius: f64, out: Result<T
 
 /// Whether two of the edges picked at `edges` are parallel, have no face in one plane, and
 /// have rounds of `radius` that remove a common part of the body, a convex solid with flat faces
-/// ([`opposite_rounds`]). `false` for any other body, where nothing is proved. Rounds of several
-/// edges roll past the far edge of a face they are bigger than whatever the overflow asked for
-/// (only a lone round may keep it), so their shape is the one proved on.
+/// ([`opposite_rounds`]). `false` for any other body, where nothing is proved. The shape proved
+/// on is that of rounds that roll past the far edge of a face they are bigger than.
 fn rounds_overlap(body: &Body, edges: &[Vec3], radius: f64) -> bool {
     if edges.len() < 2 || body.is_mesh() || body.is_surface() {
         return false;
@@ -4821,6 +4826,27 @@ mod tests {
         let want = 2.0 * 20.0 * section + turn + 15.0;
         let added = crate::measure(&out).unwrap().volume - crate::measure(&body).unwrap().volume;
         assert!((added - want).abs() < 1e-9 * want, "added {added}, want {want}");
+    }
+
+    /// Rounds of two edges across a flat bar from each other, larger than its sides are high, keep the
+    /// bar's other edges (tangency-labs/solidcraft#41895). Rolled past them the two would run through
+    /// each other, which was refused; kept, they are apart, however large. By hand each takes, along
+    /// the bar's 40, the top's corner over the arc through the far edge: with `s = sqrt(r^2 - (r -
+    /// h)^2)`, `r s` less the area under the circle, `(s (r - h) + r^2 asin(s / r)) / 2`.
+    #[test]
+    fn rounds_across_a_bar_from_each_other_keep_its_other_edges() {
+        let _overflow = fillet_overflow_scope(FilletOverflow::KeepEdges);
+        for (w, h, r) in [(10.0, 6.0, 7.2), (10.0, 6.0, 10.8), (10.0, 3.0, 12.0), (20.0, 4.0, 16.0)] {
+            let bar = crate::box_solid(Vec3::ZERO, Vec3::new(40.0, w, h)).unwrap();
+            let picks = [Vec3::new(20.0, 0.0, h), Vec3::new(20.0, w, 0.0)];
+            let out = fillet(&bar, &picks, r).unwrap_or_else(|e| panic!("w {w} h {h} r {r}: {e}"));
+            assert!(out.validity().is_empty(), "w {w} h {h} r {r}: {:?}", out.validity());
+            let s = f64::sqrt(r * r - (r - h) * (r - h));
+            let one = r * s - 0.5 * (s * (r - h) + r * r * (s / r).det_asin());
+            let want = 40.0 * (w * h - 2.0 * one);
+            let got = crate::measure(&out).unwrap().volume;
+            assert!((got - want).abs() < 1e-9 * want, "w {w} h {h} r {r}: {got}, want {want}");
+        }
     }
 
     /// The same on larger blocks: whether the two chamfers cut each other off is told from what they

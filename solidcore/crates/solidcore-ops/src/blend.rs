@@ -83,6 +83,7 @@ use solidcore::blend::fillet_executive::FilletLaw;
 use solidcore::blend::fillet_geom::p1::{FilletCornerType, FilletErrorType};
 pub use solidcore::blend::fillet_law::RoundSection;
 use solidcore::blend::fillet_law::{ProofWork, RoundingLetBy, RunOn};
+use solidcore::blend::fillet_outline::far_edges_kept;
 use solidcore::blend::fillet_section::section::GN_THUMBWEIGHT_EQUAL_AREA;
 use solidcore::blend::fillet_solver::p1::FilletSurfaceGeneratorType;
 use solidcore::blend::fillet_solver::p5::is_concave_edge;
@@ -483,8 +484,9 @@ pub fn square_wall_refusals() -> u64 {
     SQUARE_WALL_REFUSALS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// What a lone constant round bigger than a face beside its edge does at that face's far
-/// edge (#30466, `docs/generic-blend.md` section 3.4).
+/// What a constant round bigger than a face beside its edge does at that face's far edge (#30466,
+/// `docs/generic-blend.md` section 3.4): a round asked alone, or one of several that meets none
+/// of the others (tangency-labs/solidcraft#41895). Rounds that meet at a corner roll past.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EdgeOverflow {
     /// The round keeps the far edge: the ball stays tangent to the other face and passes
@@ -5026,6 +5028,19 @@ thread_local! {
     static CHAMFERS_CUT_PAST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    /// How many blends this thread has made with [`keeping_far_edges`] ([`lone_rounds_kept`]).
+    static LONE_ROUNDS_KEPT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many blends of several edges this thread has made in which a round that meets no other
+/// keeps the far edge of a face it is bigger than ([`EdgeOverflow::KeepEdges`]; a count that only
+/// grows). In a blend that leaves it unchanged every round rolls past such an edge.
+#[must_use]
+pub fn lone_rounds_kept() -> u64 {
+    LONE_ROUNDS_KEPT.with(std::cell::Cell::get)
+}
+
 /// How many blends this thread has made as a chamfer of one edge asked to keep edges
 /// ([`EdgeOverflow::KeepEdges`]), wider than a flat face beside it, that cut past that face's far
 /// edge after all (a count that only grows). A chamfer that fits its faces, or ends on the far
@@ -5154,9 +5169,10 @@ pub fn chamfers_as_before(as_before: bool) -> ChamfersAsBeforeScope {
 }
 
 /// How many blends this thread has run with [`EdgeOverflow::KeepEdges`] taken (a count that
-/// only grows). [`BlendOptions::edge_overflow`] is read in one place, where a blend of one edge
-/// takes it and a blend of several edges rolls past; that place counts here each blend that
-/// takes [`EdgeOverflow::KeepEdges`]. A caller that asked for it and sees the count unchanged
+/// only grows). [`BlendOptions::edge_overflow`] is taken by a blend of one edge, and a blend of
+/// several edges rolls past; the rounds among several that meet no other are each a blend of one
+/// edge ([`keeping_far_edges`]). Each blend that takes [`EdgeOverflow::KeepEdges`] is counted
+/// here. A caller that asked for it and sees the count unchanged
 /// across its blends knows each of them ran as [`EdgeOverflow::RollPast`] would run it, step
 /// for step, so the same blends asked to roll past give the same answers.
 #[must_use]
@@ -5702,6 +5718,34 @@ fn blend_routes(
                 return Err(e)
             }
             Ok(None) | Err(_) => {}
+        }
+    }
+    // (tangency-labs/solidcraft#41895) rounds that meet no other, each of which keeps the far edge
+    // of a narrow face where it is asked alone: they keep it beside other rounds too
+    if kind == Blend::Round
+        && in_turn == InTurn::No
+        && corners == Corners::Filled
+        && setbacks.is_empty()
+        && edges.len() > 1
+        && options.edge_overflow.keeps_edges()
+    {
+        let asked = Asked {
+            order,
+            edges,
+            each: &each,
+            edge_turns,
+            split,
+        };
+        let (note, failed) = (crate::session::note(), crate::session::failed_so_far());
+        match crate::attempts::run_opt("ops.blend.keeping_far_edges", || {
+            keeping_far_edges(body, asked, options)
+        }) {
+            Ok(Some(made)) => return Ok(made),
+            Err(e) if ends_the_work(&e) => return Err(e),
+            Ok(None) | Err(_) => {
+                crate::session::note_back(note);
+                crate::session::failure_back(failed);
+            }
         }
     }
     // (#24060) chamfers whose convex and concave edges meet tangentially, folding back: the
@@ -7325,6 +7369,181 @@ enum Side {
     Concave,
     /// An outside edge: its round takes material off.
     Convex,
+}
+
+/// The rounds of `asked` with every one that stands alone and keeps a far edge of its faces where
+/// it is asked on its own ([`EdgeOverflow::KeepEdges`], [`far_edges_kept`]) built so: each in a
+/// turn of its own, then the others together (tangency-labs/solidcraft#41895). A round stands
+/// alone where no other asked edge ends at a vertex of its edge; the pieces a line across the faces
+/// cuts one edge into are one round. One whose far edge is asked
+/// too stays with the others, since that edge gets a round and is not kept. `None`, `body`
+/// untouched, where no round is such, an asked edge is not found again or a turn is refused.
+///
+/// # Errors
+/// The kernel's errors from reading the body and its copies; a turn's cancellation.
+fn keeping_far_edges(
+    body: &Body,
+    asked: Asked<'_>,
+    options: BlendOptions,
+) -> Result<Option<Blended>> {
+    let Some(places) = native_places(body, asked.order, asked.edges)? else {
+        return Ok(None);
+    };
+    // the pieces of an edge that a line across its faces cut are one round (#39728): the line is
+    // taken out first, as the round asked alone has it
+    let joined = read_body("blend_keeping_far_edges_join", body, |k, b| {
+        let native = b.edge_list();
+        let picked: Option<Vec<EdgeId>> = places.iter().map(|&p| native.get(p).copied()).collect();
+        let Some(picked) = picked else {
+            return Ok(Ok::<_, Error>(None));
+        };
+        let Some((without, picks, kept)) = without_splits_at_picks(k, b, &picked, asked.each)?
+        else {
+            return Ok(Ok(None));
+        };
+        let list = without.edge_list();
+        let places: Option<Vec<usize>> = picks
+            .iter()
+            .map(|e| list.iter().position(|x| x == e))
+            .collect();
+        Ok(Ok(places.map(|places| (without, places, kept))))
+    })??;
+    let made = if let Some((without, places, kept)) = joined {
+        let (out, seen) = body.copy_counted()?;
+        with_body("blend_keeping_far_edges_join", &out, |_, b| {
+            *b = without;
+            Ok(Ok::<_, Error>(()))
+        })??;
+        let each: Vec<f64> = kept
+            .iter()
+            .filter_map(|&i| asked.each.get(i).copied())
+            .collect();
+        let edge_turns: Vec<EdgeTurn> = kept
+            .iter()
+            .filter_map(|&i| asked.edge_turns.get(i).copied())
+            .collect();
+        lone_rounds_first(&out, &places, &each, &edge_turns, asked.split, options)?
+            .map(|(out, made, _)| (out, made, seen))
+    } else {
+        lone_rounds_first(
+            body,
+            &places,
+            asked.each,
+            asked.edge_turns,
+            asked.split,
+            options,
+        )?
+    };
+    let Some((out, made, seen)) = made else {
+        return Ok(None);
+    };
+    if !body.take_from_unchanged(&out, seen) {
+        return Err(Error::ChangedMeanwhile);
+    }
+    LONE_ROUNDS_KEPT.with(|n| n.set(n.get().wrapping_add(1)));
+    Ok(Some(Blended {
+        dropped: vec![false; asked.edges.len()],
+        holes: Vec::new(),
+        made,
+    }))
+}
+
+/// [`keeping_far_edges`]' work on `body` with its edges at `places` in its native edge list: the
+/// copy with the rounds, the faces they made and [`in_turns`]' count.
+///
+/// # Errors
+/// As [`keeping_far_edges`].
+fn lone_rounds_first(
+    body: &Body,
+    places: &[usize],
+    each: &[f64],
+    edge_turns: &[EdgeTurn],
+    split: SplitEnds,
+    options: BlendOptions,
+) -> Result<Option<(Body, Vec<usize>, u64)>> {
+    let lone = measure_body("blend_keeping_far_edges", body, |k, b| {
+        let native = b.edge_list().to_vec();
+        let picked: Option<Vec<EdgeId>> = places.iter().map(|&p| native.get(p).copied()).collect();
+        let Some(picked) = picked else {
+            return Ok(Ok::<_, Error>(Vec::new()));
+        };
+        let chains = chains_among(k, b, &picked, BAND_CHAIN_TANGENCY)?;
+        let mut chain_at = std::collections::BTreeMap::new();
+        let mut meets = vec![false; picked.len()];
+        for (&e, &chain) in picked.iter().zip(&chains) {
+            let (a, z) = edge::start_end_vertices(b, e)?;
+            for v in a.into_iter().chain(z) {
+                let first = *chain_at.entry(v).or_insert(chain);
+                if first != chain {
+                    for c in [first, chain] {
+                        if let Some(met) = meets.get_mut(c) {
+                            *met = true;
+                        }
+                    }
+                }
+            }
+        }
+        let mut lone: Vec<Vec<usize>> = Vec::new();
+        for chain in 0..picked.len() {
+            let pieces: Vec<usize> = (0..picked.len())
+                .filter(|i| chains.get(*i) == Some(&chain))
+                .collect();
+            // (a chain that is all that is asked is no turn of it)
+            if pieces.is_empty()
+                || pieces.len() == picked.len()
+                || meets.get(chain).copied().unwrap_or(true)
+            {
+                continue;
+            }
+            let mut keeps = true;
+            for &i in &pieces {
+                let (Some(&e), Some(&r)) = (picked.get(i), each.get(i)) else {
+                    keeps = false;
+                    break;
+                };
+                let kept = far_edges_kept(k, b, e, r, BAND_CHAIN_TANGENCY)?;
+                if kept.is_empty() || kept.iter().any(|far| picked.contains(far)) {
+                    keeps = false;
+                    break;
+                }
+            }
+            if keeps {
+                lone.push(pieces);
+            }
+        }
+        Ok(Ok(lone))
+    })??;
+    if lone.is_empty() {
+        return Ok(None);
+    }
+    let turn_of: Vec<Option<usize>> = (0..places.len())
+        .map(|i| {
+            let own = lone.iter().position(|pieces| pieces.contains(&i));
+            Some(own.unwrap_or(lone.len()))
+        })
+        .collect();
+    let rest = turn_of.contains(&Some(lone.len()));
+    let turns = lone.len() + usize::from(rest);
+    let sequence: Vec<usize> = (0..turns).collect();
+    let turned = Turned {
+        places,
+        turn_of: &turn_of,
+        build: TurnBuild::Blend {
+            kind: Blend::Round,
+            each,
+            edge_turns,
+            options,
+            split,
+        },
+        caps: None,
+        whole: false,
+        strips: 0,
+        measured: false,
+        tag: PICKED_ID,
+        alone: true,
+        later_contact: LaterContact::Allow,
+    };
+    in_turns(body, turned, &sequence)
 }
 
 /// The rounds of `asked` built in two turns, those of one side first, as `sides` orders them:
