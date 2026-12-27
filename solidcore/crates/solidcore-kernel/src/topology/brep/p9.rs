@@ -3162,7 +3162,7 @@ fn redistribute_inner_loops(
     let loops = fp2::loops(b, face, false, None)?;
 
     // Not upstream (WR-527, #1526/#1527): on a plane, or on a cone or cylinder whose outer
-    // loop lifts to a disk ([`new_face_outer_box`]), the region a loop bounds lies within the
+    // loop lifts to a disk ([`unproved_outer_box`]), the region a loop bounds lies within the
     // loop's box, so an inner loop sampled outside the box of the new face's outer loop
     // is not in the new face and stays: only when every edge has a box. On any other surface
     // the box is that of the surface's patch inside the loop ([`face_patch_box`], #36481).
@@ -3197,25 +3197,23 @@ fn redistribute_inner_loops(
             continue;
         }
         let (mut point, mut tolerance) = inner_loop_first_sample(k, b, loop_)?;
-        let (new_outer_box, kept_outer_box) = if let Some(both) = boxes {
+        let (new_outer_box, kept_outer_box) = if let Some(both) = &mut boxes {
             both
         } else {
-            let both = (
-                new_face_outer_box(k, b, face, new_face, missing_new)?,
-                new_face_outer_box(k, b, new_face, face, missing_original)?,
-            );
-            boxes = Some(both);
-            both
+            boxes.insert((
+                OuterBox::of(k, b, face, new_face, missing_new)?,
+                OuterBox::of(k, b, new_face, face, missing_original)?,
+            ))
         };
         // (WR-527) no move - the test point is outside the new face's outer loop
         // box, even at the retry tolerance below
-        if new_outer_box.is_some_and(|bbox| !bbox.contains_point(point, tolerance * 100.0)) {
+        if new_outer_box.proves_point_outside_face(k, b, point, tolerance * 100.0)? {
             continue;
         }
         // (#12063) a move - the test point is outside the kept face's outer loop box, even
         // at the retry tolerance below
         let need_move =
-            if kept_outer_box.is_some_and(|bbox| !bbox.contains_point(point, tolerance * 100.0)) {
+            if kept_outer_box.proves_point_outside_face(k, b, point, tolerance * 100.0)? {
                 true
             } else {
                 // (the SolidCraft fork's work count)
@@ -3330,8 +3328,8 @@ fn redistribute_inner_loops(
 }
 
 /// Not upstream (#36481): the box of the patch of `face`'s surface over the UV hull
-/// ([`WindingHull`]) of its outer loop, which holds the whole face; `None` where that is not
-/// shown.
+/// ([`WindingHull`]) of its outer loop, which holds the whole face once [`DiskProof::Patch`] is
+/// made; `None` where there is no hull inside the domain or no box.
 ///
 /// A face on a curved surface may bulge out of the box of its edges, so the box is the
 /// surface's ([`Surface::certified_bounding_box`]: the control points of the patch alone). The
@@ -3367,11 +3365,6 @@ fn face_patch_box(
     else {
         return Ok(None);
     };
-    for swap_uv in [false, true] {
-        if !cone_outer_loop_lifts_to_disk(k, b, face, swap_uv, false)? {
-            return Ok(None);
-        }
-    }
     match surface.certified_bounding_box(k, &patch) {
         Err(e) if e.is_unported_or_cancelled() => Err(e),
         Err(_) => Ok(None),
@@ -3380,9 +3373,10 @@ fn face_patch_box(
 }
 
 /// The box of `new_face`'s outer loop edges, each grown by its tolerance, that holds the
-/// whole face (the fork's `sNewFOuterBox`, WR-527), or `None` where that is not shown: an
-/// edge without a curve or a box. On a surface of another kind than the two below, the box of
-/// the surface's patch over the loop ([`face_patch_box`]).
+/// whole face (the fork's `sNewFOuterBox`, WR-527) once the proof given with it is made
+/// ([`OuterBox`]), or `None` where there is none: an edge without a curve or a box. On a
+/// surface of another kind than the two below, the box of the surface's patch over the loop
+/// ([`face_patch_box`]).
 ///
 /// - **Planes.** A plane region lies within the convex hull of the loop that bounds it.
 /// - **Cones and cylinders** (#14453), when [`cone_outer_loop_lifts_to_disk`] holds and the
@@ -3400,13 +3394,13 @@ fn face_patch_box(
 ///   (inferred; the caller's test is at 100 times the tolerance). A full turn of the sweep
 ///   parameter is no obstacle: a one-turn helical strip lifts to a disk. A loop winding
 ///   round the axis does not, and gets no box.
-fn new_face_outer_box(
+fn unproved_outer_box(
     k: &Kernel,
     b: &Brep,
     face: FaceId,
     new_face: FaceId,
     missing_new: bool,
-) -> Result<Option<crate::geom::extent3d::Extent3d>> {
+) -> Result<Option<(crate::geom::extent3d::Extent3d, DiskProof)>> {
     use crate::nurbs::b_spline_curve::BoundingBoxRequest;
     use crate::surface::surface::SurfaceKind;
     // `Some(None)` on a plane; on a cone or cylinder `Some(Some((swap_uv, full_turn)))`,
@@ -3426,17 +3420,18 @@ fn new_face_outer_box(
         return if missing_new {
             Ok(None)
         } else {
-            face_patch_box(k, b, new_face)
+            let patch_box = face_patch_box(k, b, new_face)?;
+            Ok(patch_box.map(|bbox| (bbox, DiskProof::Patch)))
         };
     };
     if ruled(face)? != Some(kind) {
         return Ok(None);
     }
-    if let Some((swap_uv, full_turn)) = kind {
-        if missing_new || !cone_outer_loop_lifts_to_disk(k, b, new_face, swap_uv, full_turn)? {
-            return Ok(None);
-        }
-    }
+    let proof = match kind {
+        None => DiskProof::NotNeeded,
+        Some(_) if missing_new => return Ok(None),
+        Some((swap_uv, full_turn)) => DiskProof::Ruled { swap_uv, full_turn },
+    };
     let edges = face_outer_edges(b, new_face)?;
     if edges.is_empty() {
         return Ok(None);
@@ -3474,12 +3469,77 @@ fn new_face_outer_box(
             }
         }
     }
-    Ok(Some(outer_box))
+    Ok(Some((outer_box, proof)))
+}
+
+/// What is still to be shown before the box of [`unproved_outer_box`] holds the whole face.
+#[derive(Clone, Copy)]
+enum DiskProof {
+    /// A plane, or shown already.
+    NotNeeded,
+    /// A cone or cylinder: its outer loop lifts to a disk ([`cone_outer_loop_lifts_to_disk`]).
+    Ruled { swap_uv: bool, full_turn: bool },
+    /// Any other surface: the same with no period, along each parameter ([`face_patch_box`]).
+    Patch,
+}
+
+/// The box of a face's outer loop in [`redistribute_inner_loops`], proved to hold the face only
+/// where that decides something.
+///
+/// A box says where a point is only if the point lies outside it. For a point inside, a proved
+/// box and none lead to the same classification, so the proof is made at the first point
+/// outside. A thread cut in a rod asks for the box of the rod's whole wall at every edge it
+/// adds, and that box holds every point asked about: proving it each time, over an outline that
+/// grows with the turns, was two thirds of the cut.
+struct OuterBox {
+    face: FaceId,
+    /// The box and its proof; `None` where there is no box, or its proof failed.
+    held: Option<(crate::geom::extent3d::Extent3d, DiskProof)>,
+}
+
+impl OuterBox {
+    /// The box of `new_face` ([`unproved_outer_box`]).
+    fn of(k: &Kernel, b: &Brep, face: FaceId, new_face: FaceId, missing_new: bool) -> Result<Self> {
+        Ok(Self {
+            face: new_face,
+            held: unproved_outer_box(k, b, face, new_face, missing_new)?,
+        })
+    }
+
+    /// Whether `point` is shown not to lie in the face: outside the box by more than
+    /// `tolerance`, and the box holds the face.
+    ///
+    /// # Errors
+    ///
+    /// A cancellation, or an unported call.
+    fn proves_point_outside_face(
+        &mut self,
+        k: &Kernel,
+        b: &Brep,
+        point: Point3,
+        tolerance: f64,
+    ) -> Result<bool> {
+        let Some((bbox, proof)) = &self.held else {
+            return Ok(false);
+        };
+        if bbox.contains_point(point, tolerance) {
+            return Ok(false);
+        }
+        let lifts =
+            |swap_uv, full_turn| cone_outer_loop_lifts_to_disk(k, b, self.face, swap_uv, full_turn);
+        let shown = match *proof {
+            DiskProof::NotNeeded => true,
+            DiskProof::Ruled { swap_uv, full_turn } => lifts(swap_uv, full_turn)?,
+            DiskProof::Patch => lifts(false, false)? && lifts(true, false)?,
+        };
+        self.held = shown.then_some((*bbox, DiskProof::NotNeeded));
+        Ok(shown)
+    }
 }
 
 /// Whether the outer loop of `new_face`, on a cone or cylinder whose NURB sweep (angular)
 /// parameter is u (v with `swap_uv`), lifts to a closed curve bounding the face on its
-/// left (#14453; the cover argument is at [`new_face_outer_box`]). The loop is its loop
+/// left (#14453; the cover argument is at [`unproved_outer_box`]). The loop is its loop
 /// use's edge uses in turn, each UV trim (its own or its mate's) taken along the edge use's
 /// orientation, as [`crate::topology::face::p3::compute_loop_orientation`] reads them.
 ///
@@ -5252,13 +5312,24 @@ mod tests {
         assert!(!lifted_loop_bounds_disk_on_left(&k, &band, 0, (0.0, 1.0), true).unwrap());
     }
 
-    /// The side face of the primitive `b` on a cone kind (a cone or cylinder), its outer
-    /// loop's UV trims made as `ComputeLoopOrientation` makes them, and its box from
-    /// [`new_face_outer_box`] (the face standing for both faces of a split).
-    fn side_face_box(k: &Kernel, b: &mut Brep) -> crate::geom::extent3d::Extent3d {
+    /// The box of `side`'s outer loop where it is proved to hold the face (the face standing
+    /// for both faces of a split): asked about a point far outside.
+    fn proved_outer_box(
+        k: &Kernel,
+        b: &Brep,
+        side: FaceId,
+    ) -> Option<crate::geom::extent3d::Extent3d> {
+        let mut outer = OuterBox::of(k, b, side, side, false).unwrap();
+        let far = Point3::new(1e6, 1e6, 1e6);
+        let shown = outer.proves_point_outside_face(k, b, far, 0.0).unwrap();
+        assert_eq!(shown, outer.held.is_some());
+        outer.held.map(|(bbox, _)| bbox)
+    }
+
+    /// The first face of `b` on a cone kind (a cone or cylinder).
+    fn cone_kind_side(b: &Brep) -> FaceId {
         use crate::surface::surface::SurfaceKind;
-        let side = b
-            .face_list()
+        b.face_list()
             .iter()
             .copied()
             .find(|&f| {
@@ -5267,16 +5338,61 @@ mod tests {
                     Some(SurfaceKind::Cone(_))
                 )
             })
-            .unwrap();
+            .unwrap()
+    }
+
+    /// The side face of the primitive `b` on a cone kind (a cone or cylinder), its outer
+    /// loop's UV trims made as `ComputeLoopOrientation` makes them, and its box from
+    /// [`proved_outer_box`].
+    fn side_face_box(k: &Kernel, b: &mut Brep) -> crate::geom::extent3d::Extent3d {
+        let side = cone_kind_side(b);
         let outer = crate::topology::face::p2::outer_loops(b, side).unwrap();
         assert_eq!(outer.len(), 1);
         let orientation =
             crate::topology::face::p3::compute_loop_orientation(k, b, side, outer[0], None, false)
                 .unwrap();
         assert_eq!(orientation, OrientType::Same);
-        new_face_outer_box(k, b, side, side, false)
-            .unwrap()
-            .expect("the side face's outer loop lifts to a disk")
+        proved_outer_box(k, b, side).expect("the side face's outer loop lifts to a disk")
+    }
+
+    /// A box that holds the point asked about says nothing, proved or not, so the proof waits
+    /// for the first point outside, and is made once. Where it fails, no point is shown to lie
+    /// outside the face.
+    #[test]
+    fn an_outer_box_is_proved_only_for_a_point_outside_it() {
+        let mut k = Kernel::default();
+        let mut b =
+            crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 2.0, 4.0)
+                .unwrap();
+        side_face_box(&k, &mut b);
+        let side = cone_kind_side(&b);
+        let (inside, outside) = (Point3::new(0.0, 0.0, 2.0), Point3::new(0.0, 0.0, 9.0));
+        let mut outer = OuterBox::of(&k, &b, side, side, false).unwrap();
+        for (point, tolerance) in [(inside, 0.0), (outside, 6.0)] {
+            assert!(!outer
+                .proves_point_outside_face(&k, &b, point, tolerance)
+                .unwrap());
+            assert!(matches!(outer.held, Some((_, DiskProof::Ruled { .. }))));
+        }
+        assert!(outer
+            .proves_point_outside_face(&k, &b, outside, 0.0)
+            .unwrap());
+        assert!(matches!(outer.held, Some((_, DiskProof::NotNeeded))));
+        assert!(!outer
+            .proves_point_outside_face(&k, &b, inside, 0.0)
+            .unwrap());
+
+        // without UV trims the loop is not shown to bound a disk
+        let uses: Vec<_> = b.edgeuses().ids().collect();
+        for u in uses {
+            b.edgeuse_mut(u).unwrap().uv_trim_curve = None;
+        }
+        let mut outer = OuterBox::of(&k, &b, side, side, false).unwrap();
+        assert!(outer.held.is_some());
+        assert!(!outer
+            .proves_point_outside_face(&k, &b, outside, 0.0)
+            .unwrap());
+        assert!(outer.held.is_none());
     }
 
     /// Asserts that `bx` holds the frustum's end circles and its mid-height circle (at 360
@@ -5386,9 +5502,7 @@ mod tests {
         moved.set_u_max(450.0).unwrap();
         cone.rev.anal_uv_domain = moved;
         assert!(!nurb_sweep_is_the_turn(&k, cone, &dom).unwrap());
-        assert!(new_face_outer_box(&k, &b, side, side, false)
-            .unwrap()
-            .is_none());
+        assert!(proved_outer_box(&k, &b, side).is_none());
     }
 
     /// A face the caller gives without face uses is the caller's input, not a kernel
