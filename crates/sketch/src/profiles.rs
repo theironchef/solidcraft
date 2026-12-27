@@ -12,6 +12,7 @@
 
 use crate::drawn_twice::{Drawings, LeaveOut};
 use cad_geom::det::DetMath;
+use cad_geom::profile::{goes_straight_on, turns_back};
 use solidcraft_geom::prelude::*;
 use std::collections::HashSet;
 use std::f64::consts::{PI, TAU};
@@ -214,7 +215,7 @@ fn without_overlaps(
     // line and an arc do only where they touch ([`touches_along`]), and a sampled piece of a
     // free-form curve never does: a chord and its curve bound a region, however thin.
     let same_path = |a: &Edge, b: &Edge| match (a.seg, b.seg) {
-        (Seg2::Line { .. }, Seg2::Line { .. }) if a.tag.is_some() && b.tag.is_some() && a.curve != b.curve => one_course(a, b),
+        (Seg2::Line { .. }, Seg2::Line { .. }) if (a.tag.is_some() || b.tag.is_some()) && a.curve != b.curve => one_course(a, b),
         _ if !(a.analytic && b.analytic) => false,
         (Seg2::Line { .. }, Seg2::Line { .. }) => true,
         (Seg2::Arc { center, radius, .. }, Seg2::Arc { center: c2, radius: r2, .. }) => {
@@ -633,13 +634,15 @@ struct Walk {
 /// Given `corners`, so do all the loops that meet there ([`Turns::ByPieces`]): a piece two regions
 /// share has to be the same in both. The corners in the set stay where the pieces meet (nodes,
 /// each at its place in the list; `nodes` has the two of each segment). Returned with the loop
-/// are the corners it finds no crossing at that are not in the set.
+/// are the corners it finds no crossing at that are not in the set. With `through`, a curve that
+/// passes through such a corner by itself ends there exactly ([`Turns::Finely`]).
 fn restore_exact(
     segs: Vec<Seg2>,
     tags: &[Option<(Piece, bool)>],
     nodes: &[(usize, usize)],
     exact: &std::collections::HashMap<usize, Vec<Seg2>>,
     corners: Option<(&HashSet<usize>, &[Vec2])>,
+    through: bool,
 ) -> (Vec<Seg2>, Vec<usize>) {
     let n = segs.len();
     if n == 0 || tags.len() != n || tags.iter().all(Option::is_none) {
@@ -731,13 +734,19 @@ fn restore_exact(
                     x.set_start(p, tb);
                 }
             }
-            // The chords' crossing isn't the curves': only the piece holding it stays a chord.
+            // The chords' crossing isn't the curves': only the piece holding it stays a chord,
+            // and not even that where the curve passes through the corner by itself.
             _ => {
                 without.push(a);
-                if let Some(x) = runs.get_mut(a) {
+                let corner = corners.filter(|_| through).and_then(|(_, at)| ends_at.get(a).copied().flatten().and_then(|n| at.get(n).copied()));
+                if let Some(x) = runs.get_mut(a)
+                    && !corner.is_some_and(|p| x.stop_on(p))
+                {
                     x.give_up_end();
                 }
-                if let Some(x) = runs.get_mut(b) {
+                if let Some(x) = runs.get_mut(b)
+                    && !corner.is_some_and(|p| x.leave_from(p))
+                {
                     x.give_up_start();
                 }
             }
@@ -885,6 +894,26 @@ impl Run {
         {
             *s = set_start(*s, p);
         }
+    }
+    /// Ends the exact curve at the corner `p`, where it passes through it.
+    fn stop_on(&mut self, p: Vec2) -> bool {
+        let Run::Exact { seg, t0, t1, fixed, .. } = self else { return false };
+        let t = seg.closest_param(p);
+        if fixed.1 || t - *t0 <= 1e-9 || seg.point_at(t).dist(p) > MERGE_TOL {
+            return false;
+        }
+        (*t1, fixed.1) = (t, true);
+        true
+    }
+    /// Starts the exact curve at the corner `p`, where it passes through it.
+    fn leave_from(&mut self, p: Vec2) -> bool {
+        let Run::Exact { seg, t0, t1, fixed, .. } = self else { return false };
+        let t = seg.closest_param(p);
+        if fixed.0 || *t1 - t <= 1e-9 || seg.point_at(t).dist(p) > MERGE_TOL {
+            return false;
+        }
+        (*t0, fixed.0) = (t, true);
+        true
     }
     /// No exact crossing at the end: the exact curve stops at the last piece's start, a chord after.
     fn give_up_end(&mut self) {
@@ -2172,44 +2201,128 @@ enum Turns {
     /// By the pieces as they are, where all of them are straight: two curves a hair apart cross at
     /// angles too shallow to tell a chord of one from the other (#38165).
     ByPieces,
+    /// By the pieces, with the chords so near the curves that two curves cross where their chords
+    /// do ([`FINE_SAMPLE_TOL`], #39100).
+    Finely,
+}
+
+/// Whether the island's regions share their sides piece for piece, so that together they are one
+/// outline: where two neighbours took different curves for the side between them, a hairline is
+/// left over, a region of its own or a spike in the outline (#39100).
+fn fits_together(island: &Island) -> bool {
+    let regions: Vec<Region2> = island.loops.iter().map(|l| Region2 { outer: l.lp.clone(), holes: Vec::new() }).collect();
+    let parts: HashSet<usize> = island.loops.iter().map(|l| l.comp).collect();
+    let merged = merge_regions(&regions);
+    merged.len() <= parts.len() && merged.iter().flat_map(Region2::loops).all(|l| turns_back(l) == 0)
+}
+
+/// [`island_as_drawn`], found again with [`Turns::Finely`] where its regions don't fit
+/// together ([`fits_together`]) and those do, or where that brings an area back.
+fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
+    let (island, drawn_twice) = island_as_drawn(sk, curves, max_edges);
+    if few_free_forms(sk, curves) {
+        return island;
+    }
+    let several = island.loops.len() > 1;
+    // Of outlines drawn twice, the crumbs that are left don't always fit together either.
+    let settled = if several { fits_together(&island) || (drawn_twice && island.whole) } else { island.whole || drawn_twice };
+    if settled {
+        return island;
+    }
+    let mut finer = island_loops(sk, curves, max_edges, Turns::Finely);
+    let (before, after, strip) = (island.area(), finer.area(), finer.strip());
+    let fits_as_well = || !drawn_twice && after >= before - strip && fits_together(&finer);
+    let better = !finer.incomplete && (after > before + strip || fits_as_well());
+    if !better {
+        return island;
+    }
+    keep_names(&mut finer, &island);
+    finer
+}
+
+/// Names the regions of `finer` as `island` has them, so that a saved pick finds its area again:
+/// finer chords cut the curves into other pieces, and a hairline beside a region can go to its
+/// neighbour. The curves of a hairline that is gone stand beside those of the region it went to
+/// ([`pick_drawn_twice`]).
+fn keep_names(finer: &mut Island, island: &Island) {
+    let strip = |l: &IslandLoop| l.lp.segs.iter().map(Seg2::length).sum::<f64>() * APART;
+    let ids_of = |l: &IslandLoop| l.ids.iter().cloned().collect::<HashSet<String>>();
+    let mut named = vec![false; finer.loops.len()];
+    let inside: Vec<Vec2> = finer.loops.iter().map(IslandLoop::inside_point).collect();
+    let mut gone: Vec<&IslandLoop> = Vec::new();
+    for old in &island.loops {
+        let (at, room) = (old.inside_point(), strip(old));
+        let found = (finer.loops.iter().zip(&inside).zip(&named).enumerate())
+            .filter(|(_, ((l, p), taken))| {
+                !**taken
+                    && (l.area - old.area).abs() <= room
+                    // In a hairline no point lies well inside: its curves tell.
+                    && if old.area.min(l.area) <= room { ids_of(l) == ids_of(old) } else { l.poly.contains(at) && old.poly.contains(**p) }
+            })
+            .min_by(|(_, ((a, _), _)), (_, ((b, _), _))| (a.area - old.area).abs().total_cmp(&(b.area - old.area).abs()))
+            .map(|(i, _)| i);
+        match found.and_then(|i| finer.loops.get_mut(i).zip(named.get_mut(i))) {
+            Some((l, taken)) => {
+                *taken = true;
+                l.ids.clone_from(&old.ids);
+                l.alternates.clone_from(&old.alternates);
+            }
+            None => gone.push(old),
+        }
+    }
+    for old in gone {
+        let shared = |l: &IslandLoop| old.ids.iter().filter(|id| l.ids.contains(id)).count();
+        if old.area <= strip(old)
+            && let Some(l) = finer.loops.iter_mut().max_by_key(|l| shared(l))
+        {
+            l.alternates.resize(l.ids.len(), Vec::new());
+            if let Some(first) = l.alternates.first_mut() {
+                first.extend(old.ids.iter().cloned());
+                first.sort();
+                first.dedup();
+            }
+        }
+    }
+}
+
+/// Whether no two of the curves are free-form.
+fn few_free_forms(sk: &Sketch, curves: &[usize]) -> bool {
+    let free_form = |ci: &&usize| {
+        sk.curves.get(**ci).is_some_and(|c| !matches!(c.kind, CurveKind::Line { .. } | CurveKind::Arc { .. } | CurveKind::Circle { .. }))
+    };
+    curves.iter().filter(free_form).nth(1).is_none()
 }
 
 /// [`island_loops`], found again with [`Turns::ByPieces`] where that brings an area back (#38165),
 /// and without the curves drawn a second time a hair off the first ([`Drawings`], #38512) where
 /// that does, or leaves the same area without the crumbs between the two drawings. Regions found
-/// whole at first stay as they are.
-fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
+/// whole at first stay as they are. Says too whether a second drawing was left out.
+fn island_as_drawn(sk: &Sketch, curves: &[usize], max_edges: usize) -> (Island, bool) {
     let all = island_loops(sk, curves, max_edges, Turns::ByCurves);
-    let free_form = |ci: &&usize| {
-        sk.curves.get(**ci).is_some_and(|c| !matches!(c.kind, CurveKind::Line { .. } | CurveKind::Arc { .. } | CurveKind::Circle { .. }))
-    };
-    let area = |i: &Island| i.loops.iter().map(|l| l.area).sum::<f64>();
-    // The most that a strip between two drawings of the same outline can hold.
-    let strip = |i: &Island| i.loops.iter().flat_map(|l| &l.lp.segs).map(Seg2::length).sum::<f64>() * APART;
     let crumb = |l: &IslandLoop| l.area <= l.lp.segs.iter().map(Seg2::length).sum::<f64>() * APART;
     // Lines and arcs drawn twice next to nothing apart can lose their whole area, or keep crumbs
     // beside it: their corners are then too near each other to be told apart.
-    let straight = curves.iter().filter(free_form).nth(1).is_none();
+    let straight = few_free_forms(sk, curves);
     let settled = all.whole && !all.loose;
     if straight && settled && !all.loops.iter().any(crumb) {
-        return all;
+        return (all, false);
     }
-    let only_crumbs = straight && !settled && area(&all) <= strip(&all);
+    let only_crumbs = straight && !settled && all.area() <= all.strip();
     let by_pieces = if all.whole || straight { None } else { Some(island_loops(sk, curves, max_edges, Turns::ByPieces)) };
-    let better = by_pieces.filter(|b| !b.incomplete && area(b) > area(&all) + strip(b));
+    let better = by_pieces.filter(|b| !b.incomplete && b.area() > all.area() + b.strip());
     let all = better.unwrap_or(all);
-    let Some(mut drawings) = Drawings::new(sk, curves, only_crumbs) else { return all };
+    let Some(mut drawings) = Drawings::new(sk, curves, only_crumbs) else { return (all, false) };
     let found = [LeaveOut::Crossing, LeaveOut::Any].into_iter().find_map(|leave_out| {
         let one = island_loops(sk, &drawings.once(leave_out)?, max_edges, Turns::ByPieces);
-        let strip = strip(&one);
-        let found_again = area(&one) > area(&all) + strip;
-        let without_crumbs = leave_out == LeaveOut::Crossing && one.loops.len() < all.loops.len() && area(&one) >= area(&all) - strip;
+        let strip = one.strip();
+        let found_again = one.area() > all.area() + strip;
+        let without_crumbs = leave_out == LeaveOut::Crossing && one.loops.len() < all.loops.len() && one.area() >= all.area() - strip;
         // A loop that goes from one drawing over to the other crosses itself: its body is a crumb.
         let whole_again =
-            leave_out == LeaveOut::Crossing && one.whole && !all.whole && one.loops.len() <= all.loops.len() && area(&one) >= area(&all) - strip;
+            leave_out == LeaveOut::Crossing && one.whole && !all.whole && one.loops.len() <= all.loops.len() && one.area() >= all.area() - strip;
         (!one.incomplete && (found_again || without_crumbs || whole_again)).then_some(one)
     });
-    let Some(mut one) = found else { return all };
+    let Some(mut one) = found else { return (all, false) };
     // A pick saved with the names of the second drawing's curves still finds its area.
     let id = |ci: usize| sk.curves.get(ci).map(|c| c.id.as_str());
     let used: std::collections::HashSet<&str> = one.loops.iter().flat_map(|l| &l.ids).map(String::as_str).collect();
@@ -2224,7 +2337,7 @@ fn island_drawn_once(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island 
             others.extend(beside.get(name.as_str()).into_iter().flatten().cloned());
         }
     }
-    one
+    (one, true)
 }
 
 /// One island's closed loops, and whether its search was cut short.
@@ -2236,6 +2349,16 @@ struct Island {
     whole: bool,
     /// Whether an edge was left out because it leads nowhere.
     loose: bool,
+}
+
+impl Island {
+    fn area(&self) -> f64 {
+        self.loops.iter().map(|l| l.area).sum()
+    }
+    /// The most that a strip between two drawings of the same outline can hold.
+    fn strip(&self) -> f64 {
+        self.loops.iter().flat_map(|l| &l.lp.segs).map(Seg2::length).sum::<f64>() * APART
+    }
 }
 
 struct IslandLoop {
@@ -2261,6 +2384,11 @@ impl IslandLoop {
         let bounds = poly.bounds();
         let area = lp.signed_area().abs();
         IslandLoop { lp, poly, ids, alternates: Vec::new(), split_from: None, comp, complete, key, bounds, area }
+    }
+
+    /// A point well inside the loop.
+    fn inside_point(&self) -> Vec2 {
+        Region2 { outer: self.lp.clone(), holes: Vec::new() }.interior_point()
     }
 
     fn with_alternates(mut self, alternates: Vec<Vec<String>>) -> IslandLoop {
@@ -2733,6 +2861,7 @@ fn conic_lies_on_its_chord(sk: &Sketch, ci: usize, tol: f64) -> bool {
 
 fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -> Island {
     let tol = NODE_TOL;
+    let sample = if turns == Turns::Finely { FINE_SAMPLE_TOL } else { SAMPLE_TOL };
     let mut incomplete = false;
     let mut endpoint_groups: Vec<usize> = (0..sk.points.len()).collect();
     let curve_endpoints = island_endpoints(sk, curves);
@@ -2818,7 +2947,7 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
                 Some(ex) => {
                     let mut spans = Vec::with_capacity(ex.len());
                     for (k, seg) in ex.iter().enumerate() {
-                        let poly = polyline_through(seg, &curve_ends, tol);
+                        let poly = polyline_through(seg, &curve_ends, tol, sample);
                         let n = poly.len().saturating_sub(1);
                         spans.push(n);
                         for (j, w) in poly.windows(2).enumerate() {
@@ -3383,7 +3512,7 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         }
         courses.get(h).and_then(|c| *c.get_or_init(|| course_of(h)))
     };
-    let corners = (turns == Turns::ByPieces).then_some(nodes.as_slice());
+    let corners = (turns != Turns::ByCurves).then_some(nodes.as_slice());
     // One edge where pieces overlap, then prune dangling edges.
     let (twins, before) = {
         // Two sampled pieces of two curves between the same nodes are one where a crossing cut
@@ -3392,13 +3521,16 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
         // curves stay within the tolerance of each other all the way, as near the ends of a side
         // drawn twice.
         let part = |e: &Edge| {
-            let (ci, k, _, _) = e.tag?;
+            let Some((ci, k, _, _)) = e.tag else { return Some(e.seg) };
             exact_between(exact.get(&ci)?.get(k)?, e.seg.start(), e.seg.end(), tol)
         };
         let one_course = |a: &Edge, b: &Edge| {
-            turns == Turns::ByPieces
-                && (a.cut
-                    || b.cut
+            // Only the fine chords say whether a line and a curve beside it are one side.
+            if turns != Turns::Finely && (a.tag.is_none() || b.tag.is_none()) {
+                return a.analytic && b.analytic;
+            }
+            turns != Turns::ByCurves
+                && ((a.cut || b.cut) && a.tag.is_some() && b.tag.is_some()
                     || part(a).zip(part(b)).is_some_and(|(a, b)| {
                         [0.25, 0.5, 0.75].iter().all(|t| {
                             let p = a.point_at(*t);
@@ -3510,7 +3642,8 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
             let mut more: HashSet<usize> = HashSet::new();
             for &i in &again {
                 let (Some(w), Some(to)) = (traces.get(i), restored.get_mut(i)) else { continue };
-                let (segs, without) = restore_exact(w.segs.clone(), &w.ptags, &w.nodes, &exact, corners.map(|at| (&by_chords, at)));
+                let (segs, without) =
+                    restore_exact(w.segs.clone(), &w.ptags, &w.nodes, &exact, corners.map(|at| (&by_chords, at)), turns == Turns::Finely);
                 *to = segs;
                 more.extend(without);
             }
@@ -3574,7 +3707,7 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize, turns: Turns) -
             // A side of a sliver can be several chords, where the two curves are sampled at other
             // points. With one gone the others lead nowhere, and the walk round the region
             // beside them would end there and lose it (#38165): they go too.
-            if turns == Turns::ByPieces {
+            if turns != Turns::ByCurves {
                 prune_dangling_edges(n, &edges, &mut alive);
             }
             pass = 1;
@@ -3762,13 +3895,18 @@ fn area_about_start(segs: &[Seg2]) -> f64 {
 /// Chord tolerance of the polylines free-form curves take part in the profile graph as.
 const SAMPLE_TOL: f64 = 1e-3;
 
+/// The chords' distance from their curve where an island is read again by its pieces
+/// ([`Turns::Finely`]): two curves a few hundred-thousandths apart cross where their chords do
+/// only once the chords lie nearer to them than they lie to each other (#39100).
+const FINE_SAMPLE_TOL: f64 = 1e-6;
+
 /// The polyline of a free-form segment, through every point of `ends` (sorted by x) lying on
 /// the segment within `tol`, away from its own ends. The chords stray from the curve by up to
 /// [`SAMPLE_TOL`], far more than `tol`: a curve ending on the segment between two samples, on
 /// the side away from the chord, ended short of the polyline and never met it, so the regions
 /// it closes were not found (#12324). Each such end is a sample of the polyline instead.
-fn polyline_through(seg: &Seg2, ends: &[Vec2], tol: f64) -> Vec<Vec2> {
-    let poly = seg.polyline(SAMPLE_TOL);
+fn polyline_through(seg: &Seg2, ends: &[Vec2], tol: f64, sample: f64) -> Vec<Vec2> {
+    let poly = seg.polyline(sample);
     let bounds = poly
         .iter()
         .fold(Aabb2::EMPTY, |mut b, p| {
@@ -3809,14 +3947,14 @@ fn polyline_through(seg: &Seg2, ends: &[Vec2], tol: f64) -> Vec<Vec2> {
             continue;
         }
         let (left, right) = rest.split_at(u);
-        let piece = left.polyline(SAMPLE_TOL);
+        let piece = left.polyline(sample);
         if let Some((_, init)) = piece.split_last() {
             out.extend(init.iter().skip(usize::from(!out.is_empty())));
         }
         out.push(e);
         rest = right;
     }
-    let piece = rest.polyline(SAMPLE_TOL);
+    let piece = rest.polyline(sample);
     out.extend(piece.iter().skip(usize::from(!out.is_empty())));
     out
 }
@@ -4520,40 +4658,53 @@ fn started_at(s: Seg2, p: Vec2) -> Seg2 {
 /// `MERGE_TOL` intact); Pass 2 catches tangent-touch splits between distinct loops up to `tol`
 /// on the same carrier (#12612).
 fn cancel_opposite_pairs(segs: &[Seg2], loop_ids: &[usize], alive: &mut [bool], tol: f64) -> bool {
+    let near = cancel_pairs_within(segs, loop_ids, alive, (MERGE_TOL, MERGE_TOL), false, |_| true);
+    cancel_pairs_within(segs, loop_ids, alive, (tol, MERGE_TOL), true, |_| true) || near
+}
+
+/// One pass of [`cancel_opposite_pairs`] over the segments `of` allows, with the tolerances of
+/// the ends and of the carriers ([`same_seg`]).
+fn cancel_pairs_within(
+    segs: &[Seg2],
+    loop_ids: &[usize],
+    alive: &mut [bool],
+    (end_tol, carrier_tol): (f64, f64),
+    distinct_loops_only: bool,
+    of: impl Fn(&Seg2) -> bool,
+) -> bool {
     let mut shared = false;
-    for (end_tol, distinct_loops_only) in [(MERGE_TOL, false), (tol, true)] {
-        let mut end_grid = PointGrid::new(end_tol, segs.len());
-        for (j, seg) in segs.iter().enumerate() {
-            if alive.get(j).copied().unwrap_or(false) {
-                end_grid.insert(seg.end(), j);
-            }
+    let mut end_grid = PointGrid::new(end_tol, segs.len());
+    for (j, seg) in segs.iter().enumerate() {
+        if alive.get(j).copied().unwrap_or(false) {
+            end_grid.insert(seg.end(), j);
         }
-        for (i, a) in segs.iter().enumerate() {
-            if !alive.get(i).copied().unwrap_or(false) {
-                continue;
+    }
+    for (i, a) in segs.iter().enumerate() {
+        if !alive.get(i).copied().unwrap_or(false) || !of(a) {
+            continue;
+        }
+        let mut best_j: Option<usize> = None;
+        end_grid.for_each_near(a.start(), |j| {
+            if j <= i || best_j.is_some_and(|best| j >= best) {
+                return;
             }
-            let mut best_j: Option<usize> = None;
-            end_grid.for_each_near(a.start(), |j| {
-                if j <= i || best_j.is_some_and(|best| j >= best) {
-                    return;
-                }
-                if alive.get(j).copied().unwrap_or(false)
-                    && (!distinct_loops_only || loop_ids.get(i) != loop_ids.get(j))
-                    && let Some(b) = segs.get(j)
-                    && same_seg(a, &b.reversed(), end_tol, MERGE_TOL)
-                {
-                    best_j = Some(j);
-                }
-            });
-            if let Some(j) = best_j {
-                if let Some(ai) = alive.get_mut(i) {
-                    *ai = false;
-                }
-                if let Some(aj) = alive.get_mut(j) {
-                    *aj = false;
-                }
-                shared = true;
+            if alive.get(j).copied().unwrap_or(false)
+                && (!distinct_loops_only || loop_ids.get(i) != loop_ids.get(j))
+                && let Some(b) = segs.get(j)
+                && of(b)
+                && same_seg(a, &b.reversed(), end_tol, carrier_tol)
+            {
+                best_j = Some(j);
             }
+        });
+        if let Some(j) = best_j {
+            if let Some(ai) = alive.get_mut(i) {
+                *ai = false;
+            }
+            if let Some(aj) = alive.get_mut(j) {
+                *aj = false;
+            }
+            shared = true;
         }
     }
     shared
@@ -4797,6 +4948,21 @@ fn split_partial_overlaps(segs: &mut Vec<Seg2>, loop_ids: &mut Vec<usize>, alive
 /// Union of regions that touch along shared boundary segments (one extrude of several adjacent
 /// profiles makes one body). Disjoint regions stay separate.
 pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
+    let (merged, lines_left) = merged_regions(regions, false);
+    if !lines_left {
+        return merged;
+    }
+    // Two copies of one straight side can lie up to a corner's own tolerance apart. Taking them
+    // for one is right where it leaves fewer outlines and none runs back along itself anew.
+    let (closer, _) = merged_regions(regions, true);
+    let count = |rs: &[Region2]| rs.iter().map(|r| 1 + r.holes.len()).sum::<usize>();
+    let spikes = |rs: &[Region2]| rs.iter().flat_map(Region2::loops).map(turns_back).sum::<usize>();
+    if count(&closer) < count(&merged) && spikes(&closer) <= spikes(&merged) { closer } else { merged }
+}
+
+/// The union [`merge_regions`] makes, and whether straight sides within [`NODE_TOL`] of each
+/// other are left in it; `join_lines` drops those as shared too.
+fn merged_regions(regions: &[Region2], join_lines: bool) -> (Vec<Region2>, bool) {
     // A region drawn again on top of another is one region (#5543): a circle drawn twice at one
     // place is two profiles, and extruded as two coincident tools a cut through a grid of holes
     // with four such circles retried with the tool nudged and took fifty times as long.
@@ -4825,7 +4991,7 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
         }
     }
     if segs.len() > MAX_EDGES {
-        return regions.to_vec();
+        return (regions.to_vec(), false);
     }
     // Drop pairs that run against each other (shared boundaries and exact slits), splitting any
     // partially overlapping opposite segments between distinct loops first when needed (#25609).
@@ -4835,7 +5001,13 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
         shared |= cancel_opposite_pairs(&segs, &loop_ids, &mut alive, tol);
     }
     if !shared {
-        return regions.to_vec();
+        return (regions.to_vec(), false);
+    }
+    let mut without_lines = alive.clone();
+    let is_line = |s: &Seg2| matches!(s, Seg2::Line { .. });
+    let lines_left = cancel_pairs_within(&segs, &loop_ids, &mut without_lines, (NODE_TOL, NODE_TOL), true, is_line);
+    if join_lines {
+        alive = without_lines;
     }
     // Where the shared boundaries ended, the outline is left split in two: the lines on either
     // side are one edge again (else they make split faces and vertices that booleans trip on).
@@ -4846,9 +5018,7 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
     }
     let rejoin = |s: &Seg2, t: &Seg2| match (*s, *t) {
         (Seg2::Line { a, b }, Seg2::Line { a: b2, b: c }) => {
-            b.dist(b2) <= MERGE_TOL
-                && ends_grid.any_near(b, |idx| ends.get(idx).is_some_and(|e| e.dist(b) <= tol))
-                && (b - a).normalized().zip((c - b).normalized()).is_some_and(|(u, v)| u.dot(v) > 1.0 - 1e-12)
+            b.dist(b2) <= MERGE_TOL && ends_grid.any_near(b, |idx| ends.get(idx).is_some_and(|e| e.dist(b) <= tol)) && goes_straight_on(a, b, c)
         }
         _ => false,
     };
@@ -4972,7 +5142,8 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
         let inside = r.interior_point();
         width(r) > APART && !out.iter().any(|o| o.contains(inside))
     };
-    if out.is_empty() || (open && regions.iter().any(lost)) { regions.to_vec() } else { out }
+    let merged = if out.is_empty() || (open && regions.iter().any(lost)) { regions.to_vec() } else { out };
+    (merged, lines_left)
 }
 
 /// How thin a region is a hairline sliver to [`with_slivers_between`]: 5 µm (sketch units are

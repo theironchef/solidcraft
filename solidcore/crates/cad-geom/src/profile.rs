@@ -284,6 +284,29 @@ fn max_clearance(loops: &[Ring<Vec2>]) -> f64 {
 /// Most boundary segment pairs [`regions_apart`] compares before it gives up (and says no).
 const APART_BUDGET: usize = 50_000_000;
 
+/// How many corners the outline runs back along itself at, within about half a degree, as round a
+/// crumb of no width.
+pub fn turns_back(outline: &Loop2) -> usize {
+    let back = |(a, b): &(&Seg2, &Seg2)| {
+        let (arriving, leaving) = (
+            (-a.end_tangent()).normalized(),
+            b.start_tangent().normalized(),
+        );
+        arriving
+            .zip(leaving)
+            .is_some_and(|(u, v)| u.dot(v) > 1.0 - 5e-5)
+    };
+    outline.joints().filter(back).count()
+}
+
+/// Whether the line from `a` to `b` goes straight on to `c`.
+pub fn goes_straight_on(a: Vec2, b: Vec2, c: Vec2) -> bool {
+    (b - a)
+        .normalized()
+        .zip((c - b).normalized())
+        .is_some_and(|(u, v)| u.dot(v) > 1.0 - 1e-12)
+}
+
 /// One region's outline for [`regions_apart`]: its loops as polylines, their box and a point inside.
 struct Outline {
     loops: Vec<Ring<Vec2>>,
@@ -2196,6 +2219,44 @@ pub fn boundary_area_and_probes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A square with a spike of no width out of its right side turns back at the spike's tip and
+    /// nowhere else.
+    #[test]
+    fn an_outline_turns_back_at_the_tip_of_a_spike() {
+        let through = |pts: &[(f64, f64)]| {
+            let at = |i: usize| Vec2::new(pts[i % pts.len()].0, pts[i % pts.len()].1);
+            let side = |i: usize| Seg2::Line {
+                a: at(i),
+                b: at(i + 1),
+            };
+            Loop2 {
+                segs: (0..pts.len()).map(side).collect(),
+            }
+        };
+        let square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        assert_eq!(turns_back(&through(&square)), 0);
+        let spiked = [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 0.5),
+            (2.0, 0.5),
+            (1.0, 0.5),
+            (1.0, 1.0),
+            (0.0, 1.0),
+        ];
+        assert_eq!(turns_back(&through(&spiked)), 1);
+        assert!(goes_straight_on(
+            Vec2::ZERO,
+            Vec2::new(1.0, 1.0),
+            Vec2::new(3.0, 3.0)
+        ));
+        assert!(!goes_straight_on(
+            Vec2::ZERO,
+            Vec2::new(1.0, 1.0),
+            Vec2::new(3.0, 3.1)
+        ));
+    }
 
     /// Our own arch, 720 units high: its curve is tightest at its top, where v = (24, 0) and
     /// a = (0, -5760), so the radius is 0.1. Upright its box is 600 by 720, a diagonal of 937.23,

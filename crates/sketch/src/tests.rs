@@ -7045,6 +7045,122 @@ fn an_outline_drawn_twice_a_hair_apart_is_one_area() {
     assert_eq!(pick_drawn_twice(&ps, &[1].map(name)), None, "the first drawing's own curves");
 }
 
+/// Where the parabolas of [`overlapping_plates`] start and end.
+const PLATE_SIDES: [(f64, f64); 3] = [(0.0, 2.4), (2.0, 2.2), (2.2, 4.0)];
+
+/// Two plates that overlap from x = 2 to 2.4, their lower edges parabolas near the x axis: one on
+/// the first plate, two on the second, each given by the heights of its three points at evenly
+/// spaced x.
+fn overlapping_plates(part: [[f64; 3]; 3]) -> Sketch {
+    let mut sk = Sketch::new();
+    for (sides, top) in [(0..1, 0.6), (1..3, 0.61)] {
+        let (left, right) = (PLATE_SIDES[sides.start].0, PLATE_SIDES[sides.end - 1].1);
+        let first = sk.add_point(v(left, part[sides.start][0]), None).unwrap();
+        let mut at = first;
+        for i in sides {
+            let ((x0, x1), [_, y1, y2]) = (PLATE_SIDES[i], part[i]);
+            let apex = sk.add_point(v((x0 + x1) / 2.0, y1), None).unwrap();
+            let end = sk.add_point(v(x1, y2), None).unwrap();
+            sk.add_curve(CurveKind::Conic { a: at, b: end, apex, rho: 0.5 }, None).unwrap();
+            at = end;
+        }
+        let corners = [v(right, top), v(left, top)].map(|p| sk.add_point(p, None).unwrap());
+        for (a, b) in [(at, corners[0]), (corners[0], corners[1]), (corners[1], first)] {
+            sk.add_line_pts(a, b, None).unwrap();
+        }
+    }
+    sk
+}
+
+/// Two plates that overlap from x = 2 to 2.4, their lower edges parabolas a few hundred-thousandths
+/// to a few thousandths of a millimetre from the x axis: together one outline, extruded as one
+/// body of the union's size. Regions beside each other took different curves for the side between
+/// them, so the extrude was refused, or the piece in the overlap was left out (#39100).
+#[test]
+fn overlapping_plates_with_almost_equal_curved_edges_are_one_body() {
+    let parts = [
+        // The three in the report.
+        [[0.0, 5.885e-5, 8.283e-5], [9.665e-5, -6.853e-5, 8.7e-5], [8.7e-5, 2.704e-5, 0.0]],
+        [[0.0, -0.00229652, 0.00104674], [-0.00142754, 0.00142849, 0.00286112], [0.00286112, -0.00141372, 0.0]],
+        [[0.0, 4.941e-5, 4.812e-5], [4.108e-5, 5.951e-5, -1.185e-5], [-1.185e-5, 8.737e-5, 0.0]],
+        // The overlap's piece left out.
+        [[0.0, 4.16e-6, 6.5e-6], [8.79e-6, -3.49e-6, 7.37e-6], [7.37e-6, -5.33e-6, 0.0]],
+        // Refused.
+        [[0.0, -1.0872e-4, 1.145e-4], [-8.965e-5, 3.422e-5, 1.064e-4], [1.064e-4, 9.353e-5, 0.0]],
+        [[0.0, -2.6287e-4, -0.00203341], [5.0451e-4, 4.4837e-4, -0.0022111], [-0.0022111, 0.00181334, 0.0]],
+        // Built before, and only while the two copies of a side 8e-6 apart count as one.
+        [[0.0, 4.47e-5, 4.227e-5], [2.75e-5, 1.757e-5, 3.336e-5], [3.336e-5, 2.382e-5, 0.0]],
+    ];
+    for part in parts {
+        let sk = overlapping_plates(part);
+        // The union's area, summed over thin upright strips: from the lower of the two edges to
+        // the higher of the two tops.
+        let edge = |i: usize, x: f64| {
+            let t = (x - PLATE_SIDES[i].0) / (PLATE_SIDES[i].1 - PLATE_SIDES[i].0);
+            let [a, b, c] = part[i];
+            (1.0 - t) * (1.0 - t) * a + 2.0 * t * (1.0 - t) * b + t * t * c
+        };
+        let strips = 40_000;
+        let step = 4.0 / f64::from(strips);
+        let union: f64 = (0..strips)
+            .map(|k| (f64::from(k) + 0.5) * step)
+            .map(|x| {
+                let second = (x > 2.0).then(|| edge(if x < 2.2 { 1 } else { 2 }, x));
+                let first = (x < 2.4).then(|| edge(0, x));
+                let low = first.into_iter().chain(second).fold(f64::INFINITY, f64::min);
+                (if x > 2.0 { 0.61 } else { 0.6 } - low) * step
+            })
+            .sum();
+        let ps = find_profiles(&sk);
+        let areas: Vec<f64> = ps.iter().map(|p| p.area).collect();
+        assert!((areas.iter().sum::<f64>() - union).abs() < 1e-4, "{areas:?}, not {union}, for {part:?}");
+        let merged = merge_regions(&ps.iter().map(|p| p.region.clone()).collect::<Vec<_>>());
+        let bodies = solidcraft_kernel::extrude(&Plane::XY, &merged, 0.0, 3.0).unwrap_or_else(|e| panic!("{e} for {part:?}"));
+        assert_eq!(bodies.len(), 1, "{part:?}");
+        let volume = solidcraft_kernel::measure(&bodies[0]).unwrap().volume;
+        assert!((volume - 3.0 * union).abs() < 3e-4, "{volume}, not {}, for {part:?}", 3.0 * union);
+    }
+}
+
+/// The regions of such plates keep the curves, and how often each is listed, that saved picks name
+/// them by. A hairline that isn't found any more is known as part of the region beside it.
+#[test]
+fn regions_of_almost_equal_curves_keep_their_names() {
+    let picks: [([[f64; 3]; 3], &[&str], Option<&str>); 3] = [
+        (
+            [[0.0, -4.963e-5, -3.11e-5], [-5.5e-5, 4.251e-5, 2.253e-5], [2.253e-5, 5.51e-6, 0.0]],
+            &["l2,l3,l6,n1,n1", "l1,l2,l6,n1,n2,n2,n3", "l1,l2,l4,l5,l6,n3,n3"],
+            None,
+        ),
+        (
+            [[0.0, 1.87e-5, -7.08e-6], [3.262e-5, -3.223e-5, 3.651e-5], [3.651e-5, -7.77e-6, 0.0]],
+            &["l2,l3,l6,n1,n1,n2", "l1,l2,l6,n2,n2,n3", "l1,l2,l4,l5,l6,n3,n3"],
+            None,
+        ),
+        (
+            [[0.0, 0.00088809, 0.00087048], [-0.00040661, 4.801e-05, 0.00084179], [0.00084179, 0.00061577, 0.0]],
+            &["l2,l3,l6,n1,n1", "l1,l2,l4,l5,l6,n1,n3,n3", "l1,l2,l6,n1,n1,n1"],
+            Some("l6,n1,n2,n2"),
+        ),
+    ];
+    for (part, regions, crumb) in picks {
+        let ps = find_profiles(&overlapping_plates(part));
+        let named = |p: &Profile| {
+            let mut ids = p.outer_curves.clone();
+            ids.sort();
+            ids.join(",")
+        };
+        let names: Vec<String> = ps.iter().map(named).collect();
+        for region in regions {
+            assert_eq!(names.iter().filter(|n| n == region).count(), 1, "{region} in {names:?}");
+        }
+        if let Some(crumb) = crumb {
+            let ids: Vec<String> = crumb.split(',').map(str::to_string).collect();
+            assert_eq!(pick_drawn_twice(&ps, &ids), Some(DrawnTwicePick::Crumb), "{names:?}");
+        }
+    }
+}
+
 /// Letters drawn twice a tenth of a micron apart: the `d` and the `h` have a side too short to run
 /// along anything by itself, and each is one area with no crumbs, as drawn once. The `K` has
 /// straight sides, which are cut exactly where they cross: its two drawings keep their crumbs.

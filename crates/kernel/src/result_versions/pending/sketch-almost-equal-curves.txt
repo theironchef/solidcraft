@@ -1,0 +1,1 @@
+sketch: areas beside each other whose curves nearly coincide share one side, and the piece where two such outlines overlap is found (#39100)
