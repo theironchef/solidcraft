@@ -810,8 +810,7 @@ pub fn far_edges_kept(
         };
         *offset = if natural { -radius } else { radius };
     }
-    let Some(supports) =
-        outline_supports(k, target, filleted, [f, g], offsets, tangency_tol_rad)?
+    let Some(supports) = outline_supports(k, target, filleted, [f, g], offsets, tangency_tol_rad)?
     else {
         return Ok(kept);
     };
@@ -832,8 +831,7 @@ pub fn far_edges_kept(
             let domain = support.natural_uv_domain_with_nurb(k)?;
             let dropped =
                 support.drop_point::<NoObject>(k, at, &domain, &DropPointOptions::default())?;
-            if dropped.success
-                && support.evaluate_point(k, dropped.result_uv)?.distance(at) <= tol
+            if dropped.success && support.evaluate_point(k, dropped.result_uv)?.distance(at) <= tol
             {
                 kept.push(e);
             }

@@ -9409,9 +9409,10 @@ fn blend_session(
             _ => Ok(made),
         }
     };
-    // A round asked alone keeps the edges past a face it is bigger than (#30466); a round
-    // overflowing beside others is built first on its own (overflow first), and keeping its
-    // edges there can leave the others no corner to meet it in: those roll past, as before.
+    // A round asked alone keeps the edges past a face it is bigger than (#30466), and so do those
+    // of several that meet no other, each asked alone before this ([`keeping_far_edges`]). A round
+    // overflowing beside others it meets is built first on its own (overflow first), and keeping
+    // its edges there can leave the others no corner to meet it in: those roll past, as before.
     let overflow = if edges.len() == 1 {
         options.edge_overflow
     } else {

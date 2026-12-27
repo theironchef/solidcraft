@@ -2399,7 +2399,7 @@ fn a_split_edge_s_round_keeps_the_side_edge_beside_another() {
         .iter()
         .map(|&at| b.face_at(&order, at, 1e-6).unwrap().unwrap())
         .collect();
-    let line = solidcore_ops::split::Tool {
+    let line = split::Tool {
         surface: solidcore_record::brep::Surface::Plane {
             origin: [0.0, 0.0, 36.0],
             u_axis: [1.0, 0.0, 0.0],
@@ -2407,7 +2407,7 @@ fn a_split_edge_s_round_keeps_the_side_edge_beside_another() {
         },
         domain: [[-100.0, 100.0], [-100.0, 100.0]],
     };
-    let (b, _) = solidcore_ops::split::split_faces(&b, &order, &faces, &[line])
+    let (b, _) = split::split_faces(&b, &order, &faces, &[line])
         .unwrap()
         .unwrap();
     let edges: Vec<usize> = [
