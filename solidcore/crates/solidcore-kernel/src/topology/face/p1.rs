@@ -665,6 +665,32 @@ pub fn calculate_uv_domain_from_uv_trim_curves(
     Ok(out)
 }
 
+/// The domain of plane face `f`, and the plane's with it, grown to hold the face's loops. Not
+/// upstream. A stitch across a gap gives a face a neighbour's edge that runs past the face's own
+/// box, which every reader of the face takes to be round its loops. Any other surface ends where
+/// its domain does, so nothing is on it past there.
+///
+/// # Errors
+///
+/// Those of [`calculate_uv_domain_from_uv_trim_curves`] and of the plane's net.
+pub fn hold_loops_on_plane(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<()> {
+    if !fp2::surface(b, f)?.is_some_and(Surface::reaches_past_trims) {
+        return Ok(());
+    }
+    let loops = calculate_uv_domain_from_uv_trim_curves(k, b, f, false, false, false)?.domain;
+    let face = b.face_mut(f)?;
+    if loops.is_contained_by(&face.uv_domain, 0.0) {
+        return Ok(());
+    }
+    if let Some(SurfaceKind::Plane(plane)) = face.surface.as_mut().map(Surface::kind_mut) {
+        let held = face.uv_domain.union(&loops);
+        plane.adjust_step_uv_domain(&plane.step_uv_domain().union(&held))?;
+        face.uv_domain = held;
+        face.rectangular_trim = fp2::UNSURE;
+    }
+    Ok(())
+}
+
 /// Calculates the trim domain, retaining initialized and partial outputs on error.
 ///
 /// The output follows native assignment order: the face/surface intersection remains

@@ -3681,6 +3681,35 @@ mod tests {
         };
         patch_region(&Plane::XY, &r).unwrap()
     }
+
+    /// Two flat sheets, 0 to 100 and 100 + `gap` to 200 along x and 60 deep, sewn at 2.5 times the
+    /// gap: each keeps its own edges, so an outer edge moves out by 5 with its neighbours
+    /// carried along (#41873). The right and left edges add 5 x 60, the long ones 5 times both
+    /// sheets' lengths, 200 less a gap.
+    #[test]
+    fn sheets_sewn_across_a_gap_extend_at_every_outer_edge() {
+        let rect = |x0: f64, x1: f64| {
+            let r =
+                Region2 { outer: Loop2::polygon(&[Vec2::new(x0, 0.0), Vec2::new(x1, 0.0), Vec2::new(x1, 60.0), Vec2::new(x0, 60.0)]), holes: vec![] };
+            patch_region(&Plane::XY, &r).unwrap()
+        };
+        // (the last two overlap instead: the first sheet then ends at the other's edge)
+        for gap in [0.0, 1e-5, 5e-5, 1e-4, 2e-4, 1e-3, 0.02, -1e-4, -0.02] {
+            let sewn = crate::surfaces::stitch_at_requested_tolerance(&[&rect(0.0, 100.0), &rect(100.0 + gap, 200.0)], 2.5 * gap.abs()).unwrap();
+            assert_eq!((sewn.face_count(), edges(&sewn)), (2, 7), "{gap}");
+            let was = area(&sewn);
+            let length = 200.0 - gap.max(0.0);
+            assert!((was - 60.0 * length).abs() < 1e-6, "{gap}: {was}");
+            let long = 5.0 * length;
+            for (at, more) in [([200.0, 30.0], 300.0), ([0.0, 30.0], 300.0), ([150.0, 60.0], long), ([50.0, 0.0], long)] {
+                let out = extend_surface(&sewn, &[Vec3::new(at[0], at[1], 0.0)], &natural(5.0)).unwrap_or_else(|e| panic!("{gap} {at:?}: {e}"));
+                assert_eq!((out.face_count(), edges(&out)), (2, 7), "{gap} {at:?}");
+                let added = area(&out) - was;
+                assert!((added - more).abs() < 1e-6, "{gap} {at:?}: {added}");
+            }
+        }
+    }
+
     /// A strip of the cylinder of radius 10 about Z, heights 0…20, angles 0…`sweep`: the arc
     /// extruded, one face, its edges two generators and two arcs.
     fn cylinder_strip(sweep: f64) -> Body {

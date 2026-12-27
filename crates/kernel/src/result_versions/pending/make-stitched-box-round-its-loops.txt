@@ -1,0 +1,1 @@
+make: a face that Stitch sews on across a gap has its box round its new edge, so later steps can sew it again (#41873)

@@ -33,6 +33,7 @@ use crate::curve::curve::p2::CurveKind;
 use crate::curve::curve::Curve;
 use crate::error::intersect::IntersectFailure;
 use crate::error::{native_failure, Result, SolidError};
+use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::global_solver::SolverOperation;
@@ -50,7 +51,9 @@ use crate::topology::brep::p2::ArenaNotifyState;
 use crate::topology::brep::p3::new_brep;
 use crate::topology::brep::p7::{make_face_with_curves, FaceCurvesInput};
 use crate::topology::brep::validation::{check_brep_with_keys, CheckLevel};
+use crate::topology::edge::set_tolerance;
 use crate::topology::edgeuse::p1 as eu1;
+use crate::topology::face::p1::shrink_geometry_exactly;
 use crate::topology::face::p2 as fp2;
 use crate::topology::loopuse::{self, notify_ref};
 use crate::topology::{Brep, EdgeId, FaceId};
@@ -125,6 +128,48 @@ impl Use {
             .map_err(|_| SolidError::invalid_input(OP, "a curve with no tangent at an end"))
     }
 
+    /// Moves the use's curve in the plane of `normal` to run from `from` to `to`: turned and
+    /// scaled as its chord is, so that a line stays a line and an arc an arc.
+    fn run_between(&mut self, k: &Kernel, from: Point3, to: Point3, normal: Vec3) -> Result<()> {
+        let along = |a: Point3, z: Point3| -> Result<Axis2Placement> {
+            let x = (z - a)
+                .unitize()
+                .map_err(|_| unsupported("an edge sewn on across a gap that is closed"))?;
+            Ok(Axis2Placement::new(a, x, normal.cross(x)))
+        };
+        let (a, z) = (self.start(k)?, self.end(k)?);
+        let scale = (to - from).length() / (z - a).length();
+        self.curve.transform(k, &along(a, z)?.invert(), None)?;
+        let here = Axis2Placement::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        self.curve
+            .transform(k, &here, Some(Vec3::new(scale, scale, scale)))?;
+        self.curve.transform(k, &along(from, to)?, None)
+    }
+
+    /// Shortens the use to start (`at_end` false) or end at `p`, where its curve passes within
+    /// `tol` of `p` and it doesn't start or end there already.
+    fn stop_at(&mut self, k: &Kernel, p: Point3, at_end: bool, tol: f64) -> Result<()> {
+        let now = if at_end { self.end(k)? } else { self.start(k)? };
+        if now.distance(p) <= tol {
+            return Ok(());
+        }
+        let Some(t) = foot(k, &self.curve, p, tol)? else {
+            return Ok(());
+        };
+        let mut kept = if self.same == at_end {
+            Extent1d::from_min_max(self.interval.min(), t)
+        } else {
+            Extent1d::from_min_max(t, self.interval.max())
+        };
+        self.curve.trim(k, &mut kept, TrimMode::Silent)?;
+        self.interval = kept;
+        Ok(())
+    }
+
     fn orientation(&self) -> OrientType {
         if self.same {
             OrientType::Same
@@ -181,7 +226,71 @@ fn segment(a: Point3, b: Point3) -> Result<NewCurve> {
 }
 
 /// The loops of face `f` as its upward use runs them, the outer loops first.
+///
+/// A flat sheet stitched to another across a gap shares the other's edge, wide enough for the
+/// gap, while its own edges beside it end where they did. So where a plane's loop ends apart
+/// ([`ends_apart`]), its wider edges are moved to run between the ends of the edges beside them:
+/// the face as it was before it was stitched. One stitched to a sheet it overlaps shares that
+/// one's edge, which lies on it, and its edges beside it run on past there: they stop at it, as
+/// the face does.
 fn loops_of(k: &Kernel, b: &Brep, f: FaceId) -> Result<Vec<Vec<Use>>> {
+    let mut loops = edge_loops(k, b, f)?;
+    let tol = b.tolerance();
+    let normal = match fp2::surface(b, f)?.map(Surface::kind) {
+        Some(SurfaceKind::Plane(plane)) => {
+            let (_, x, y) = plane.position().canonical();
+            x.cross(y)
+        }
+        _ => return Ok(loops),
+    };
+    for uses in &mut loops {
+        if !ends_apart(k, uses, tol)? {
+            continue;
+        }
+        let was = uses.clone();
+        let before = was.iter().cycle().skip(was.len().saturating_sub(1));
+        let after = was.iter().cycle().skip(1);
+        let wide = |u: &Use| -> Result<bool> { Ok(b.edge(u.edge)?.tolerance > tol) };
+        for ((u, prev), next) in uses.iter_mut().zip(before).zip(after) {
+            if !wide(u)? {
+                continue;
+            }
+            // (two wide edges side by side: each keeps its own end)
+            let from = if wide(prev)? {
+                u.start(k)?
+            } else {
+                prev.end(k)?
+            };
+            let to = if wide(next)? {
+                u.end(k)?
+            } else {
+                next.start(k)?
+            };
+            u.run_between(k, from, to, normal)?;
+        }
+        let was = uses.clone();
+        let before = was.iter().cycle().skip(was.len().saturating_sub(1));
+        let after = was.iter().cycle().skip(1);
+        for ((u, prev), next) in uses.iter_mut().zip(before).zip(after) {
+            u.stop_at(k, prev.end(k)?, false, tol)?;
+            u.stop_at(k, next.start(k)?, true, tol)?;
+        }
+    }
+    Ok(loops)
+}
+
+/// Whether some edge of the loop `uses` ends farther than `tol` from where the next one starts.
+fn ends_apart(k: &Kernel, uses: &[Use], tol: f64) -> Result<bool> {
+    for (u, next) in uses.iter().zip(uses.iter().cycle().skip(1)) {
+        if u.end(k)?.distance(next.start(k)?) > tol {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// [`loops_of`] along the edges themselves.
+fn edge_loops(k: &Kernel, b: &Brep, f: FaceId) -> Result<Vec<Vec<Use>>> {
     let fu = fp2::upward_faceuse(b, f)?
         .ok_or_else(|| SolidError::invalid_input(OP, "a face without its upward use"))?;
     let outer = fp2::outer_loops(b, f)?;
@@ -222,6 +331,36 @@ fn loops_of(k: &Kernel, b: &Brep, f: FaceId) -> Result<Vec<Vec<Use>>> {
     }
     first.extend(rest);
     Ok(first)
+}
+
+/// Face `new` of `nb`, which continues face `f` of `b` (`edges`, old and new), made to meet the
+/// face `f` was stitched to across the same gap where [`loops_of`] moved an edge: the
+/// edges as wide as they were, and the face's box round its trims, so that it ends at its own
+/// side and not at the other face's.
+fn keep_gaps(
+    k: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    nb: &mut Brep,
+    new: FaceId,
+    edges: &[(EdgeId, EdgeId)],
+) -> Result<()> {
+    let mut apart = false;
+    for uses in edge_loops(k, b, f)? {
+        if !ends_apart(k, &uses, b.tolerance())? {
+            continue;
+        }
+        apart = true;
+        for &(old, new) in edges {
+            if uses.iter().any(|u| u.edge == old) {
+                set_tolerance(nb, new, b.edge(old)?.tolerance, true, true)?;
+            }
+        }
+    }
+    if apart {
+        shrink_geometry_exactly(k, nb, new, &notify_ref)?;
+    }
+    Ok(())
 }
 
 /// `c` offset `distance` to its right seen from `normal` (`CreateSimpleOffset`): a line
@@ -397,6 +536,7 @@ pub fn extend_trim(
     let mut nb = new_brep(k, USE_DEFAULT, USE_DEFAULT)?;
     nb.set_tolerance(g.tol);
     let Built { face, edges, added } = build_into(k, &mut nb, g)?;
+    keep_gaps(k, b, f, &mut nb, face, &edges)?;
     let check = check_brep_with_keys(k, &mut nb, CheckLevel::Level2, &notify_ref)?;
     if !check.is_valid() {
         return Err(unsupported(
@@ -433,6 +573,7 @@ pub fn extend_trim_through(
     let mut nb = new_brep(k, USE_DEFAULT, USE_DEFAULT)?;
     nb.set_tolerance(g.tol);
     let Built { face, edges, added } = build_into(k, &mut nb, g)?;
+    keep_gaps(k, b, f, &mut nb, face, &edges)?;
     let check = check_brep_with_keys(k, &mut nb, CheckLevel::Level2, &notify_ref)?;
     if !check.is_valid() {
         return Err(unsupported(
@@ -813,10 +954,15 @@ pub(crate) struct Built {
     pub(crate) added: Vec<EdgeId>,
 }
 
-/// Whether `curve` passes within `tol` of `p` (its foot on the curve there): a drop that finds no
-/// foot is no; a stop (cancelled, out of fuel) or a port defect is passed on
-/// ([`native_failure`]), never read as a miss.
+/// Whether `curve` passes within `tol` of `p` ([`foot`]).
 fn passes_through(k: &Kernel, curve: &Curve, p: Point3, tol: f64) -> Result<bool> {
+    Ok(foot(k, curve, p, tol)?.is_some())
+}
+
+/// The parameter where `curve` passes within `tol` of `p` (its foot on the curve there): a drop
+/// that finds no foot is none; a stop (cancelled, out of fuel) or a port defect is passed on
+/// ([`native_failure`]), never read as a miss.
+fn foot(k: &Kernel, curve: &Curve, p: Point3, tol: f64) -> Result<Option<f64>> {
     let on = native_failure(curve.drop_point(
         k,
         &curve.natural_interval(),
@@ -826,7 +972,9 @@ fn passes_through(k: &Kernel, curve: &Curve, p: Point3, tol: f64) -> Result<bool
         None,
         SolverOperation::Minimize,
     ))?;
-    Ok(on.is_some_and(|on| on.success && on.distance <= tol))
+    Ok(on
+        .filter(|on| on.success && on.distance <= tol)
+        .map(|on| on.parameter))
 }
 
 /// The grown face `g` made in `nb` (on its own copy of the plane, the upward use the same way
@@ -1027,6 +1175,90 @@ mod tests {
                     .map(Surface::kind),
                 Some(SurfaceKind::Plane(_))
             ));
+        }
+    }
+
+    /// The rectangle `x0`..10 x 0..6 as a stitch to a sheet that ends at x = 0 leaves it: its
+    /// side there is the other's edge, with the other's vertices, 0.04 wide (#41873). Across a
+    /// gap (x0 = 0.02) the edge is as wide too, and the sheet keeps its own side at 0.02. One
+    /// that overlaps the other (x0 = -0.02) ends at the other's edge, on it. Its other edges
+    /// move out as the rectangle's.
+    #[test]
+    fn a_sheet_sewn_on_across_a_gap_keeps_its_own_side() {
+        for (x0, wide, side) in [(0.02, 0.04, 0.02), (-0.02, 4.1e-5, 0.0)] {
+            for (from, to, grown) in [
+                ([10.0, 0.0], [10.0, 6.0], [side, 0.0, 15.0, 6.0]),
+                ([10.0, 6.0], [x0, 6.0], [side, 0.0, 10.0, 11.0]),
+            ] {
+                let mut k = Kernel::default();
+                let (mut b, f) = planar(
+                    &mut k,
+                    &[
+                        line([x0, 0.0], [10.0, 0.0]),
+                        line([10.0, 0.0], [10.0, 6.0]),
+                        line([10.0, 6.0], [x0, 6.0]),
+                        line([x0, 6.0], [x0, 0.0]),
+                    ],
+                );
+                let e = edge_between(&b, from, to);
+                let seam = edge_between(&b, [x0, 6.0], [x0, 0.0]);
+                for v in b.edge(seam).expect("edge").vertices {
+                    let vertex = b.vertex_mut(v).expect("vertex");
+                    vertex.point.x = 0.0;
+                    vertex.tolerance = 0.04;
+                }
+                let shared = b.edge_mut(seam).expect("edge");
+                shared.curve = Some(line([0.0, 6.0], [0.0, 0.0]));
+                shared.interval = shared.curve.as_ref().expect("curve").natural_interval();
+                shared.tolerance = wide;
+                // (a stitch raises the body's with them)
+                b.set_tolerance(4.1e-5);
+                b.refresh_cached_topology();
+                let out = extend_trim(&mut k, &b, f, e, 5.0).expect("extended");
+                assert!(
+                    near(bounds(&out.brep), grown),
+                    "{:?} not {grown:?}",
+                    bounds(&out.brep)
+                );
+                assert_eq!(out.edges.len(), 4);
+                let (_, kept) = out
+                    .edges
+                    .iter()
+                    .find(|(old, _)| *old == seam)
+                    .expect("side");
+                assert!(out.brep.edge(*kept).expect("edge").tolerance >= wide);
+            }
+        }
+    }
+
+    /// A half circle of radius 5 moved to run between points 10.02 apart is the half circle of
+    /// radius 5.01 about their middle, bulging the same way.
+    #[test]
+    fn an_arc_moved_between_two_points_stays_an_arc() {
+        let k = Kernel::default();
+        let curve =
+            Curve::from(create_arc(Point3::new(5.0, 0.0, 0.0), 5.0, 0.0, 180.0).expect("arc"));
+        for same in [true, false] {
+            let mut u = Use {
+                edge: EdgeId::from_index(0),
+                curve: curve.copy(&k).expect("copy"),
+                same,
+                interval: curve.natural_interval(),
+            };
+            let (a, z) = (Point3::new(0.0, 0.0, 0.0), Point3::new(10.02, 0.0, 0.0));
+            let (from, to) = if same { (z, a) } else { (a, z) };
+            u.run_between(&k, from, to, Vec3::new(0.0, 0.0, 1.0))
+                .expect("moved");
+            assert!((u.start(&k).expect("start") - from).length() < 1e-12);
+            assert!((u.end(&k).expect("end") - to).length() < 1e-12);
+            let top = u
+                .curve
+                .evaluate_point(&k, u.interval.evaluate(0.5))
+                .expect("top");
+            assert!(
+                (top - Point3::new(5.01, 5.01, 0.0)).length() < 1e-12,
+                "{top:?}"
+            );
         }
     }
 

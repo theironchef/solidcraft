@@ -22,6 +22,10 @@
 //! they reach as far along it at different points (a side that is a geodesic of one face but not
 //! of the other), their extensions part and the corner is refused.
 //!
+//! Two flat sheets stitched across a gap share one's edge, and each keeps its own end of the
+//! side, up to the gap apart. Each face's corner is then measured from its own end: the corners
+//! are one where the faces end as far apart as they did.
+//!
 //! Only the distances are made here: the faces are grown by them through each face's own
 //! extension, and sewn, by the caller. A corner neither of whose faces grows its trim (both
 //! edges whole sides of their faces' boxes, whose sides the box extension continues as they
@@ -31,7 +35,7 @@
 
 use crate::error::{Result, SolidError};
 use crate::kernel::Kernel;
-use crate::math::Point3;
+use crate::math::{Point3, Vec3};
 use crate::surface::extend::Continuity;
 use crate::topology::brep::side_extend::{faces_of, is_plane};
 use crate::topology::{Brep, EdgeId, FaceId};
@@ -69,21 +73,25 @@ fn unsupported(reason: &'static str) -> SolidError {
 }
 
 /// A corner: the side `side` two picked faces share, the vertex `at` where it meets both picked
-/// edges and its other end `far`, and the picks (indices) on either side.
+/// edges and its other end `far`, and the picks (indices) on either side, each with how far its
+/// face's own end of the side lies from `at` (zero but across a gap the faces were sewn over).
 struct Corner {
     side: EdgeId,
     at: Point3,
     far: Point3,
     a: usize,
     b: usize,
+    off_a: Vec3,
+    off_b: Vec3,
 }
 
-/// A pick's face and edge, the sides at its edge's ends in the face's outer loop, and whether
-/// the edge is straight.
+/// A pick's face and edge, the sides at its edge's ends in the face's outer loop and where they
+/// end there, and whether the edge is straight.
 struct Pick {
     face: FaceId,
     edge: EdgeId,
     sides: [EdgeId; 2],
+    ends: [Point3; 2],
     straight: bool,
 }
 
@@ -195,16 +203,16 @@ pub fn corner_distances(
     for _ in 0..=found.len() {
         let mut changed = false;
         for c in &corners {
-            let pa = corner_on(grown_of(&made, c.a)?, c, near)?;
-            let pb = corner_on(grown_of(&made, c.b)?, c, near)?;
+            let pa = corner_on(grown_of(&made, c.a)?, c, c.off_a, near)?;
+            let pb = corner_on(grown_of(&made, c.b)?, c, c.off_b, near)?;
             if (pa - pb).length() <= meet {
                 continue;
             }
             // the face whose corner is the nearer moves on to the farther
-            let (short, from, target) = if (pa - c.at).length() < (pb - c.at).length() {
-                (c.a, pa, pb)
+            let (short, off, from, target) = if (pa - c.at).length() < (pb - c.at).length() {
+                (c.a, c.off_a, pa, pb)
             } else {
-                (c.b, pb, pa)
+                (c.b, c.off_b, pb, pa)
             };
             let p = pick_of(&found, short)?;
             // the face grows once by one distance past all its picked edges: one that must move
@@ -219,7 +227,7 @@ pub fn corner_distances(
             let now = *moved
                 .get(short)
                 .ok_or_else(|| SolidError::invalid_input(OP, "a pick"))?;
-            let (d, m) = reach(k, b, p, how, c, (now, from), target, distance, meet)?;
+            let (d, m) = reach(k, b, p, how, (c, off), (now, from), target, distance, meet)?;
             // a face that must move no farther to meet the farther point carries the side
             // elsewhere: the faces part
             if d <= now {
@@ -289,6 +297,7 @@ fn pick_at(k: &Kernel, b: &Brep, f: FaceId, e: EdgeId) -> Result<Option<Pick>> {
         face: f,
         edge: e,
         sides: [before.edge, after.edge],
+        ends: [before.end(k)?, after.start(k)?],
         straight: is_straight(&picked.curve, b.tolerance())?,
     }))
 }
@@ -319,11 +328,20 @@ fn shared_end(b: &Brep, e: EdgeId, side: EdgeId) -> Result<(Point3, Point3)> {
 /// their boxes' sides meet as they are).
 fn corners_of(b: &Brep, picks: &[Option<Pick>], trimmed: &[bool]) -> Result<Vec<Corner>> {
     let one = 10.0 * b.tolerance().max(1e-9);
+    // (a vertex lies within the tolerance of its edges' ends where no gap was sewn over)
+    let off = |end: Point3, at: Point3| {
+        let d = end - at;
+        if d.length() > b.tolerance() {
+            d
+        } else {
+            Vec3::new(0.0, 0.0, 0.0)
+        }
+    };
     let trims = |i: usize| trimmed.get(i) == Some(&true);
     let mut out: Vec<Corner> = Vec::new();
     for (i, p) in picks.iter().enumerate() {
         let Some(p) = p else { continue };
-        for &side in &p.sides {
+        for (&side, &end) in p.sides.iter().zip(&p.ends) {
             let (at, far) = shared_end(b, p.edge, side)?;
             if out
                 .iter()
@@ -341,15 +359,18 @@ fn corners_of(b: &Brep, picks: &[Option<Pick>], trimmed: &[bool]) -> Result<Vec<
             let mut j = None;
             for (n, q) in picks.iter().enumerate() {
                 let Some(q) = q else { continue };
-                if n == i || q.face != *g || !q.sides.contains(&side) {
+                if n == i || q.face != *g {
                     continue;
                 }
+                let Some((_, &end)) = q.sides.iter().zip(&q.ends).find(|(s, _)| **s == side) else {
+                    continue;
+                };
                 if (shared_end(b, q.edge, side)?.0 - at).length() <= one {
-                    j = Some(n);
+                    j = Some((n, end));
                     break;
                 }
             }
-            let Some(j) = j else { continue };
+            let Some((j, other_end)) = j else { continue };
             if !trims(i) && !trims(j) {
                 continue;
             }
@@ -359,6 +380,8 @@ fn corners_of(b: &Brep, picks: &[Option<Pick>], trimmed: &[bool]) -> Result<Vec<
                 far,
                 a: i,
                 b: j,
+                off_a: off(end, at),
+                off_b: off(other_end, at),
             });
         }
     }
@@ -396,8 +419,9 @@ fn kept_within(distance: f64, tol: f64) -> f64 {
 /// kept, the other moved on to the corner), or kept, its end at the corner's vertex within
 /// `near` ([`kept_within`]), with a piece carried on from that vertex to the corner. The side's
 /// end at the corner is the end farther from its far end, and a piece carried on is an added
-/// edge on that end's vertex.
-fn corner_on(made: &TrimExtension, c: &Corner, near: f64) -> Result<Point3> {
+/// edge on that end's vertex. The corner as measured from the corner's vertex: less `off`, how
+/// far the face's own end of the side lies from it ([`Corner`]).
+fn corner_on(made: &TrimExtension, c: &Corner, off: Vec3, near: f64) -> Result<Point3> {
     let Some(s) = made
         .edges
         .iter()
@@ -417,8 +441,8 @@ fn corner_on(made: &TrimExtension, c: &Corner, near: f64) -> Result<Point3> {
     };
     // lengthened: from its far end on past the corner's vertex (an added piece on its end is
     // the moved edge's, carried on to the side)
-    if (at - c.at).length() > near {
-        return Ok(at);
+    if (at - off - c.at).length() > near {
+        return Ok(at - off);
     }
     // kept: a piece carried on from the corner's vertex
     for &a in &made.added {
@@ -430,7 +454,7 @@ fn corner_on(made: &TrimExtension, c: &Corner, near: f64) -> Result<Point3> {
         } else {
             continue;
         };
-        return Ok(made.brep.vertex(other)?.point);
+        return Ok(made.brep.vertex(other)?.point - off);
     }
     Err(unsupported(
         "a grown trim that does not carry the side at a corner on",
@@ -441,14 +465,15 @@ fn corner_on(made: &TrimExtension, c: &Corner, near: f64) -> Result<Point3> {
 /// corner is `target` (farther along the side), within `meet`: the distance and the grown trim
 /// there. A straight edge of a plane by its exact distance from the target
 /// ([`through_distance`]); any other by the secant rule on how far along the side its corner
-/// lies. `distance` is the one asked.
+/// lies. `distance` is the one asked, `off` how far the face's own end of the side lies from the
+/// corner's vertex ([`Corner`]).
 #[allow(clippy::too_many_arguments)]
 fn reach(
     k: &mut Kernel,
     b: &Brep,
     p: &Pick,
     how: Continuity,
-    c: &Corner,
+    (c, off): (&Corner, Vec3),
     from: (f64, Point3),
     target: Point3,
     distance: f64,
@@ -456,11 +481,11 @@ fn reach(
 ) -> Result<(f64, TrimExtension)> {
     let tol = b.tolerance();
     let at_target = |made: &TrimExtension| -> Result<(Point3, f64)> {
-        let w = corner_on(made, c, kept_within(distance, tol))?;
+        let w = corner_on(made, c, off, kept_within(distance, tol))?;
         Ok((w, (w - target).length()))
     };
     if p.straight && is_plane(b, p.face)? {
-        let d = through_distance(k, b, p.face, p.edge, target)?;
+        let d = through_distance(k, b, p.face, p.edge, target + off)?;
         if d.is_nan() || d > STRETCH * distance {
             return Err(unsupported(SHALLOW));
         }
@@ -521,7 +546,7 @@ mod tests {
     use crate::geom::axis2_placement::Axis2Placement;
     use crate::geom::extent2d::Extent2d;
     use crate::geom::tol::USE_DEFAULT;
-    use crate::math::{Vec2, Vec3};
+    use crate::math::Vec2;
     use crate::nurbs::b_spline_curve::BSplineCurve;
     use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
     use crate::nurbs::math::CPoint;

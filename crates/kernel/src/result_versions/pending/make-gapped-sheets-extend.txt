@@ -1,0 +1,1 @@
+make: a flat sheet that Stitch sewed to another across a gap or an overlap is extended at its outer edges, each sheet keeping its own side at the seam, where it was refused (#41873)

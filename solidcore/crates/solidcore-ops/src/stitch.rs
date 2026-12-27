@@ -51,7 +51,9 @@ use solidcore::topology::brep::p5::{
 use solidcore::topology::brep::validation::{validate_and_update_tolerances, CheckLevel};
 use solidcore::topology::edgeuse::p1::edge_is_lamina;
 use solidcore::topology::edgeuse::p3::has_very_long_edges;
+use solidcore::topology::face::p1::hold_loops_on_plane;
 use solidcore::topology::face::p2::{self as face_p2, face_side_regions};
+use solidcore::topology::face::p4 as face_p4;
 use solidcore::topology::topology_traverser::Marks;
 use solidcore::topology::{edge, Brep, EdgeId, FaceId, FaceuseId, RegionId, VertexId};
 
@@ -212,6 +214,7 @@ fn sewn(
     if imported {
         give_missing_trims(k, &mut b)?;
     }
+    hold_loops_across_gaps(k, &mut b)?;
     if cover {
         if let Err(e) = cover_widest_tolerance(k, &mut b) {
             return Ok(Err(status(e)));
@@ -220,6 +223,21 @@ fn sewn(
     b.refresh_cached_topology();
     let closed = lamina == 0 && is_manifold_solid(&b)?;
     Ok(Ok((Body::new(b), closed)))
+}
+
+/// Each plane face of `b` with an edge sewn across a gap (its tolerance wider than the body's)
+/// given a domain that holds its loops ([`hold_loops_on_plane`]).
+fn hold_loops_across_gaps(k: &Kernel, b: &mut Brep) -> solidcore::Result<()> {
+    for f in bl::faces(b, None)? {
+        let mut loose = false;
+        for e in face_p4::edges(b, f, None, false, None)? {
+            loose |= b.edge(e)?.tolerance > b.tolerance();
+        }
+        if loose {
+            hold_loops_on_plane(k, b, f)?;
+        }
+    }
+    Ok(())
 }
 
 /// Copies of `bodies` put in one body, unsewn: the first copied, the others merged into it
