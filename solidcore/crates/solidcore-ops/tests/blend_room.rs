@@ -430,7 +430,7 @@ fn round_the_slanted_chain(b: &Body, r: f64) -> Result<Blended> {
     ];
     let edges = pick::edges(b, &picked, 1e-3).unwrap().unwrap();
     assert_eq!(edges.len(), 3, "r {r}");
-    blend(b, Blend::Round, &edges, &[r; 4], &[], Corners::Filled)
+    blend(b, Blend::Round, &edges, &[r; 3], &[], Corners::Filled)
 }
 
 /// T-4583: the ball of radius r on the top edge, at its point with y = `y_e`, touches the strip's
@@ -2151,7 +2151,7 @@ fn a_short_edge_between_two_mitred_blends_is_swallowed_by_their_bands() {
             Blend::Round
         };
         let label = format!("{kind:?} {r} on a cut of {c}");
-        blend(&b, kind, &edges, &[r; 4], &[], Corners::Filled)
+        blend(&b, kind, &edges, &[r; 3], &[], Corners::Filled)
             .unwrap_or_else(|e| panic!("{label}: {e:?}"));
         let report = b.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{label}: {report}");
