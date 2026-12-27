@@ -1,0 +1,1 @@
+offset: a shell to the outside or to both sides of a body whose solids touch has every wall (#41893)

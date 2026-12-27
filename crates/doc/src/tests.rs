@@ -10300,6 +10300,90 @@ pub(crate) mod copy_lineage {
     }
 }
 
+/// The volume of the one body `parts`, solids that touch, give as a STEP file's body when they are
+/// shelled `direction` by `thickness`, open at the faces at `open` (#41893).
+fn shelled_touching_solids(parts: &[&solidcraft_kernel::Body], direction: &str, thickness: &str, open: &[Vec3]) -> f64 {
+    let bodies: Vec<solidcraft_kernel::Body> = parts.iter().map(|&b| b.clone()).collect();
+    let one = solidcraft_kernel::join_apart(&bodies).unwrap().unwrap();
+    // (another program's closed shells, side by side in one surface model, are read as one body)
+    let solids = solidcraft_kernel::step_export(&[&one], "").unwrap().replace("SolidCraft", "Other");
+    let (mut shells, mut step) = (Vec::new(), String::new());
+    for line in solids.lines() {
+        if let Some((id, solid)) = line.split_once("=MANIFOLD_SOLID_BREP(") {
+            shells.push((id, solid.rsplit_once(',').unwrap().1.trim_end_matches(");")));
+        } else if let Some((id, rest)) = line.split_once("=ADVANCED_BREP_SHAPE_REPRESENTATION(") {
+            let (model, all) = (shells[0].0, shells.iter().map(|s| s.1).collect::<Vec<_>>().join(","));
+            let items = shells.iter().skip(1).fold(rest.to_string(), |r, s| r.replace(&format!("{},", s.0), ""));
+            step += &format!("{model}=SHELL_BASED_SURFACE_MODEL('',({all}));\n{id}=MANIFOLD_SURFACE_SHAPE_REPRESENTATION({items}\n");
+        } else {
+            step += &format!("{line}\n");
+        }
+    }
+    let step = step.into();
+    let mut doc = Document::new("touching solids");
+    let kind = FeatureKind::Import { file: "part.step".into(), step, components: Vec::new(), skip: Vec::new(), records: None, body_index: None };
+    let part = doc.add_feature(kind, Some("Part")).unwrap();
+    doc.feature_mut(part).unwrap().body_names = vec!["Part".into()];
+    let shell = FeatureKind::Shell {
+        faces: open.iter().map(|&p| crate::FacePick(p)).collect(),
+        thickness: thickness.into(),
+        body: Some("Part".into()),
+        direction: direction.into(),
+        tangent_chain: false,
+    };
+    doc.add_feature(shell, Some("Walls")).unwrap();
+    let mut m = Model::new();
+    m.evaluate(&doc);
+    no_errors(&m);
+    let state = m.state();
+    assert_eq!(state.bodies.len(), 1);
+    assert_eq!(state.bodies[0].body.validity(), Vec::<String>::new());
+    solidcraft_kernel::measure(&state.bodies[0].body).unwrap().volume
+}
+
+/// #41893: two blocks that touch, 100 mm cubed and 100 x 50 x 50 against the middle of its side,
+/// are one body. A Shell with walls outside, or on both sides, has all its walls, whichever block
+/// the file has first; it left out the big block's wall behind the small one.
+#[test]
+fn a_shell_outside_touching_blocks_has_every_wall() {
+    let block = |a: [f64; 3], b: [f64; 3]| solidcraft_kernel::box_solid(Vec3::from(a), Vec3::from(b)).unwrap();
+    let big = block([0.0; 3], [100.0; 3]);
+    let small = block([100.0, 25.0, 25.0], [200.0, 75.0, 75.0]);
+    let (end, top) = (Vec3::new(200.0, 50.0, 50.0), Vec3::new(50.0, 50.0, 100.0));
+    let solids = 1_250_000.0;
+    let cases = [
+        // both blocks grown by 6, the small one's part inside the big one's wall counted once
+        ("outside", vec![], 112f64.powi(3) + 100.0 * 62.0 * 62.0 - solids),
+        // the small block ends at its open end; the big one at its open top
+        ("outside", vec![end], 112f64.powi(3) + 94.0 * 62.0 * 62.0 - solids),
+        ("outside", vec![top], 112.0 * 112.0 * 106.0 + 100.0 * 62.0 * 62.0 - solids),
+        // grown by 3, less each block's own space inside, 3 mm in from its faces
+        ("both", vec![], 106f64.powi(3) + 100.0 * 56.0 * 56.0 - 94f64.powi(3) - 94.0 * 44.0 * 44.0),
+        ("both", vec![end], 106f64.powi(3) + 97.0 * 56.0 * 56.0 - 94f64.powi(3) - 97.0 * 44.0 * 44.0),
+    ];
+    for (direction, open, want) in cases {
+        for parts in [[&big, &small], [&small, &big]] {
+            let volume = shelled_touching_solids(&parts, direction, "6 mm", &open);
+            assert!((volume - want).abs() < want * 1e-9, "{direction}, open at {open:?}: {volume}, want {want}");
+        }
+    }
+}
+
+/// #41893 with round faces on each other: a rod of radius 10 that runs 15 mm out of both ends of
+/// the tube it fills. Its own walls there were left out.
+#[test]
+fn a_shell_outside_a_rod_in_a_tube_has_every_wall() {
+    let rod = |z: f64, r: f64, length: f64| solidcraft_kernel::cylinder(Vec3::new(0.0, 0.0, z), Vec3::Z, r, length).unwrap();
+    let tube = solidcraft_kernel::boolean(&rod(0.0, 18.0, 40.0), &rod(0.0, 10.0, 40.0), solidcraft_kernel::BoolOp::Cut).unwrap().unwrap();
+    let long = rod(-15.0, 10.0, 70.0);
+    // over pi: the tube filled and the rod's two ends, grown by 3 and as they were
+    let want = std::f64::consts::PI * (21.0 * 21.0 * 46.0 + 13.0 * 13.0 * 30.0 - 18.0 * 18.0 * 40.0 - 10.0 * 10.0 * 30.0);
+    for parts in [[&tube, &long], [&long, &tube]] {
+        let volume = shelled_touching_solids(&parts, "outside", "3 mm", &[]);
+        assert!((volume - want).abs() < want * 1e-9, "{volume}, want {want}");
+    }
+}
+
 /// A normal-direction rib with default ("to the next face") depth on a shelled, rounded tub
 /// stops cleanly at the inner cavity surface instead of poking through the outer rounded walls
 /// (#29467), while an explicit depth keeps its requested depth.

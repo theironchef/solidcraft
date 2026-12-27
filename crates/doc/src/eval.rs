@@ -14,6 +14,8 @@ mod placed_mesh;
 mod placement_reuse;
 #[path = "eval_plane_trim.rs"]
 mod plane_trim;
+#[path = "eval_shell_outward.rs"]
+mod shell_outward;
 
 use solidcraft_feature_mesh_fit::ops::mesh::ConvertedMesh;
 use solidcraft_geom::prelude::*;
@@ -40273,7 +40275,6 @@ fn eval_feature_kind(
             } else {
                 picks
             };
-            let input = mb.traced();
             // The shell, the operands of the operation that made it, and where it left the wall
             // thicker than asked.
             let build = || -> Result<_> {
@@ -40298,28 +40299,7 @@ fn eval_feature_kind(
                             ));
                         }
                         let (out, inn) = if direction == "outside" { (t, 0.0) } else { (t / 2.0, t / 2.0) };
-                        let samples = face_samples(&mb);
-                        // Each pick's face found once, not again for every sample (#28161: up to
-                        // 4096 picks); a pick on no face still matches a sample on none.
-                        let open_faces: std::collections::HashSet<Option<usize>> =
-                            open.iter().map(|q| crate::appearance::face_index_at(&mb, *q)).collect();
-                        let opened = |p: &Vec3| open_faces.contains(&crate::appearance::face_index_at(&mb, *p));
-                        let walls: Vec<Vec3> = samples.iter().filter(|p| !opened(p)).copied().collect();
-                        let outer = Traced::step(kernel::offset_faces(&mb.body, &walls, out)?, &[&input]);
-                        // The cavity's faces are the shell's inner walls, named after the faces they offset.
-                        let inner = mb.before_as(crate::lineage::Operand::Inner(mb.name.clone()));
-                        let cavity = if inn > 0.0 {
-                            let moved = kernel::offset_faces(&mb.body, &walls, -inn).map_err(|e| both_shell_refusal(&mb, &open, inn, e))?;
-                            Traced::step(moved, &[&inner])
-                        } else {
-                            inner
-                        };
-                        // The open faces pushed out of the way (none: the cavity stays sealed inside).
-                        let cavity = if open.is_empty() {
-                            cavity
-                        } else {
-                            Traced::step(kernel::offset_faces(&cavity.body, &open, 2.0 * t + 1.0)?, &[&cavity])
-                        };
+                        let shell_outward::Walls { outer, cavity } = shell_outward::walls(&mb, &open, [out, inn], 2.0 * t + 1.0)?;
                         let cut = kernel::boolean(&outer.body, &cavity.body, BoolOp::Cut)?
                             .ok_or_else(|| DocError::Invalid("the shell removed everything".into()))?;
                         (cut, vec![outer, cavity], Vec::new())
