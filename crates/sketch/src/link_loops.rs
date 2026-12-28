@@ -3,6 +3,7 @@
 //! at a shared vertex, tangent there or not, or where a round curve is tangent to a curve of the
 //! other loop.
 use super::{LCurve, curve_points};
+use crate::profiles::NODE_TOL;
 use crate::{Shape, intersections};
 use cad_geom::det::DetMath;
 use cad_values::Vec2;
@@ -127,10 +128,22 @@ fn tangent_point(a: &Shape, b: &Shape, tol: f64) -> Option<Vec2> {
         _ => None,
     }
 }
+/// Where two curves of a boundary end together: at one point, or `gap` apart ([`near_ends`]).
+struct Joint {
+    at: Vec2,
+    gap: f64,
+}
+/// The unit direction curve `s` runs in at its point nearest `p`.
+fn direction_at(s: &Shape, p: Vec2) -> Option<Vec2> {
+    match *s {
+        Shape::Line { a, b } => (b - a).normalized(),
+        Shape::Round { c, .. } => (p - c).normalized().map(Vec2::perp),
+    }
+}
 /// Whether curves `a` and `b` of a face's boundary neither cross nor overlap. They may meet
-/// at the points in `shared` (ends of both), also where they are tangent there. `touch`: curves
+/// at the joints in `shared` (ends of both), also where they are tangent there. `touch`: curves
 /// of two different loops, which may also meet at one point of tangency ([`tangent_point`]).
-fn clear(a: &Shape, b: &Shape, shared: &[Vec2], tol: f64, touch: bool) -> bool {
+fn clear(a: &Shape, b: &Shape, shared: &[Joint], tol: f64, touch: bool) -> bool {
     // A tangent pair meets nowhere else, and never overlaps: a line meets a circle twice at
     // most, two circles that are not concentric too, and both of those meetings lie where the
     // curves are less than `tol` apart. A sampled point of one curve that lies that close to the
@@ -139,15 +152,25 @@ fn clear(a: &Shape, b: &Shape, shared: &[Vec2], tol: f64, touch: bool) -> bool {
     // Tangent curves that end at one point meet at that corner and nowhere else (#38026). Their
     // point of tangency is then the corner, give or take much more than `tol`: two circles that
     // cross by a rounding error meet up to about the root of radius times `tol` away from it.
-    if let Some(p) = tangent_point(a, b, tol)
+    // Ends that lie a gap apart leave the curves that much further from tangent.
+    let gap = shared.iter().map(|q| q.gap).fold(0.0, f64::max);
+    if let Some(p) = tangent_point(a, b, tol + gap)
         && (!shared.is_empty() || (touch && on(a, p, tol) && on(b, p, tol)))
     {
         return true;
     }
+    // Curves whose ends lie a gap apart can cross beside the joint: the flatter they meet, the
+    // further from it, by the gap over the sine of the angle between them.
     let allowed = |p: Vec2| {
         shared.iter().any(|q| {
-            let joint_tol = 1e-7 + 128.0 * f64::EPSILON * (1.0 + p.len().max(q.len()));
-            q.dist(p) <= joint_tol
+            let joint_tol = 1e-7 + 128.0 * f64::EPSILON * (1.0 + p.len().max(q.at.len()));
+            let reach = if q.gap > 0.0 {
+                let sine = direction_at(a, p).zip(direction_at(b, p)).map_or(1.0, |(x, y)| x.cross(y).abs());
+                q.gap / sine.max(f64::EPSILON)
+            } else {
+                0.0
+            };
+            q.at.dist(p) <= joint_tol + reach
         })
     };
     // Parallel coincident lines/circles have no isolated intersections.
@@ -207,6 +230,32 @@ fn contains(boundary: &Boundary, p: Vec2, tol: f64) -> Option<bool> {
     }
     Some(crossings % 2 == 1)
 }
+/// The ends in `open`, each a point an odd number of curves end at, put together two by two
+/// where they lie within [`NODE_TOL`] of each other: a face's edges can end a hair apart (a
+/// tolerance of the model, #29732), and a sketch's profiles close such a corner. Two ends go
+/// together only when each is the other's nearest. `None` when one is left over.
+fn near_ends(open: &[usize], pts: &[Vec2]) -> Option<Vec<(usize, usize)>> {
+    // The callers' outlines have at most 512 points; a larger one stays as it was read.
+    if open.len() > 1024 {
+        return None;
+    }
+    let nearest = |i: usize| -> Option<usize> {
+        let p = *pts.get(i)?;
+        let (j, d) = open.iter().filter(|j| **j != i).filter_map(|j| pts.get(*j).map(|q| (*j, q.dist(p)))).min_by(|x, y| x.1.total_cmp(&y.1))?;
+        (d <= NODE_TOL).then_some(j)
+    };
+    let mut pairs = Vec::new();
+    for i in open {
+        let j = nearest(*i)?;
+        if nearest(j)? != *i {
+            return None;
+        }
+        if *i < j {
+            pairs.push((*i, j));
+        }
+    }
+    Some(pairs)
+}
 fn boundaries(curves: &[LCurve], pts: &[Vec2]) -> Option<Vec<Boundary>> {
     let get = |i| pts.get(i).copied();
     let mut shapes = Vec::new();
@@ -231,6 +280,14 @@ fn boundaries(curves: &[LCurve], pts: &[Vec2]) -> Option<Vec<Boundary>> {
         shapes.push(shape);
         ends.push(ep);
     }
+    let open: Vec<usize> = incidence.iter().enumerate().filter(|(_, v)| v.len() % 2 == 1).map(|(i, _)| i).collect();
+    // The point each end is taken as: its own, or the first of two that are joined.
+    let mut corner: Vec<usize> = (0..pts.len()).collect();
+    for (i, j) in near_ends(&open, pts)? {
+        *corner.get_mut(j)? = i;
+        let here = std::mem::take(incidence.get_mut(j)?);
+        incidence.get_mut(i)?.extend(here);
+    }
     // Two loops that meet at one vertex share that point: four curves end there. That is a
     // valid solid's face (two joined features touching at a corner), so an even count is read
     // as loops touching, not as an ambiguous boundary. Crossings still refuse in `clear`.
@@ -252,8 +309,8 @@ fn boundaries(curves: &[LCurve], pts: &[Vec2]) -> Option<Vec<Boundary>> {
             *visited.get_mut(i)? = true;
             members.push(i);
             if let Some((a, b)) = *ends.get(i)? {
-                pending.extend(incidence.get(a)?);
-                pending.extend(incidence.get(b)?);
+                pending.extend(incidence.get(*corner.get(a)?)?);
+                pending.extend(incidence.get(*corner.get(b)?)?);
             }
         }
         let mut bounds = Aabb2::EMPTY;
@@ -300,8 +357,11 @@ fn boundaries(curves: &[LCurve], pts: &[Vec2]) -> Option<Vec<Boundary>> {
                         let bi = *out.get(j)?.curves.get(b_i)?;
                         if let (Some((a0, a1)), Some((b0, b1))) = (*ends.get(ai)?, *ends.get(bi)?) {
                             for point in [a0, a1] {
-                                if point == b0 || point == b1 {
-                                    shared.push(get(point)?);
+                                for other in [b0, b1] {
+                                    if corner.get(point)? == corner.get(other)? {
+                                        let at = get(point)?;
+                                        shared.push(Joint { at, gap: at.dist(get(other)?) });
+                                    }
                                 }
                             }
                         }

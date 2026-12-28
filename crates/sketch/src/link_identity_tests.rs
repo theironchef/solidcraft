@@ -3253,3 +3253,94 @@ fn a_saved_slotted_edge_keeps_its_arc_ids_beside_a_hole_saved_in_halves() {
     assert_eq!(areas.len(), 2, "{areas:?}");
     assert!((areas[0] - std::f64::consts::PI).abs() < 1e-9 && (areas[1] - (whole - std::f64::consts::PI)).abs() < 1e-9, "{areas:?}");
 }
+
+/// A plate with one rounded corner whose edges end `gap` short of each other at every corner,
+/// moved by `by`: the edges of a face whose model allows for such gaps.
+fn gapped_plate(size: Vec2, gap: f64, by: Vec2) -> Vec<LinkGeom> {
+    let (v, r) = (Vec2::new, 3.0);
+    let short = |a: Vec2, b: Vec2| {
+        let d = (b - a).normalized().unwrap() * (gap * 0.5);
+        LinkGeom::Line(a + d + by, b - d + by)
+    };
+    let c = v(size.x - r, size.y - r);
+    vec![
+        short(v(0.0, 0.0), v(size.x, 0.0)),
+        short(v(size.x, 0.0), v(size.x, size.y - r)),
+        LinkGeom::Arc { c: c + by, a: v(size.x, size.y - r) + by, b: v(size.x - r, size.y) + by },
+        short(v(size.x - r, size.y), v(0.0, size.y)),
+        short(v(0.0, size.y), v(0.0, 0.0)),
+    ]
+}
+
+/// A face's edges can end a hair apart (#29732). A new projection of it gives one profile, so a
+/// saved one is read again too, whether its corners were joined before or not, and the curves of
+/// the same edges keep their ids.
+#[test]
+fn a_face_whose_edges_end_a_hair_apart_keeps_its_link() {
+    let size = Vec2::new(20.0, 12.0);
+    for (was, now) in [(3e-7, 3e-7), (5e-6, 5e-6), (0.0, 1e-6), (1e-6, 0.0), (2e-7, 4e-6)] {
+        for (size_now, by) in [(size, Vec2::ZERO), (Vec2::new(21.0, 12.5), Vec2::new(0.5, -0.25))] {
+            let what = format!("gap {was:e} read as {now:e}, moved by {by:?}");
+            let mut sk = Sketch::new();
+            let saved = gapped_plate(size, was, Vec2::ZERO);
+            let link = sk.add_link(LinkKind::Project, face(), &saved).unwrap();
+            let names: Vec<String> = (0..saved.len()).map(|i| format!("e{i}")).collect();
+            sk.set_link_curve_edges(&link, &saved, &names);
+            let ids: Vec<String> = sk.link_curves(&link).iter().map(|c| sk.curves[*c].id.clone()).collect();
+            let updated = sk.update_link_named_detail(&link, &gapped_plate(size_now, now, by), &names);
+            assert!(updated.is_ok(), "{what}: {updated:?}");
+            assert!(!sk.link(&link).unwrap().lost, "{what}");
+            let after: Vec<String> = sk.link_curves(&link).iter().map(|c| sk.curves[*c].id.clone()).collect();
+            assert_eq!(after, ids, "{what}");
+            assert_eq!(crate::find_profiles(&sk).len(), 1, "{what}");
+            // Without the edges' names the link is current all the same.
+            let mut sk = Sketch::new();
+            let link = sk.add_link(LinkKind::Project, face(), &saved).unwrap();
+            assert!(sk.update_link(&link, &gapped_plate(size_now, now, by)).is_ok(), "{what}, unnamed");
+            assert!(!sk.link(&link).unwrap().lost, "{what}, unnamed");
+        }
+    }
+    // An arc whose corners lie a hair unevenly from its centre is drawn with the first one's
+    // radius, which leaves its end that much beside the corner the next edge starts at.
+    for off in [3e-7, -4e-6] {
+        let mut uneven = gapped_plate(size, 0.0, Vec2::ZERO);
+        let LinkGeom::Arc { c, .. } = &mut uneven[2] else { panic!() };
+        c.x += off;
+        let mut sk = Sketch::new();
+        let link = sk.add_link(LinkKind::Project, face(), &uneven).unwrap();
+        assert_eq!(crate::find_profiles(&sk).len(), 1, "arc {off:e} off");
+        assert!(sk.update_link(&link, &uneven).is_ok(), "arc {off:e} off");
+        assert!(!sk.link(&link).unwrap().lost, "arc {off:e} off");
+    }
+    // Edges a visible gap apart are no closed boundary, and a crossing beside joined ends is one.
+    let open = gapped_plate(size, 1e-3, Vec2::ZERO);
+    let mut crossing = gapped_plate(size, 1e-6, Vec2::ZERO);
+    crossing.push(LinkGeom::Circle(Vec2::new(20.0, 5.0), 1.0));
+    for (name, fresh) in [("open", open), ("crossing", crossing)] {
+        let mut sk = Sketch::new();
+        let link = sk.add_link(LinkKind::Project, face(), &gapped_plate(size, 1e-6, Vec2::ZERO)).unwrap();
+        assert!(sk.update_link(&link, &fresh).is_err(), "{name}");
+        assert!(sk.link(&link).unwrap().lost, "{name}");
+    }
+}
+
+/// Two outlines that meet at a corner their edges only reach to a hair (#29732, #20619).
+#[test]
+fn loops_that_meet_at_a_corner_a_hair_apart_keep_their_link() {
+    for gap in [2e-7, 2e-6] {
+        // The pad's corner lies `gap` off the block's, then only one of the pad's edges ends there.
+        let whole = moved(corner_face(30.0), Vec2::ZERO);
+        let mut off = whole.clone();
+        let pad = moved(whole[8..].to_vec(), Vec2::new(gap, gap));
+        off.splice(8.., pad);
+        let mut one = whole;
+        let LinkGeom::Line(a, b) = one[8] else { panic!() };
+        one[8] = LinkGeom::Line(a + Vec2::new(gap, 0.0), b);
+        for (name, geom) in [("whole pad", off), ("one edge", one)] {
+            let mut sk = Sketch::new();
+            let link = sk.add_link(LinkKind::Project, face(), &geom).unwrap();
+            assert!(sk.update_link(&link, &geom).is_ok(), "{name} {gap:e}");
+            assert!(!sk.link(&link).unwrap().lost, "{name} {gap:e}");
+        }
+    }
+}
