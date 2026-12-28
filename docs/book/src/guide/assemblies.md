@@ -75,6 +75,11 @@ You can ground any number of parts or leave them all free. Opening a design leav
 unchanged. Unground a part before using **Move**. In scripts, `component.create` accepts
 `grounded: true` or `false`.
 
+Grounding holds a part still in the design it was grounded in. A grounded part inside one of this
+design's components stays where it is, also when a joint moves that component. In an inserted
+design, a grounded part stays where it is within that design, and the whole occurrence can still
+move. Ground the occurrence too, or join it to something grounded, to hold it here.
+
 **Assemble mode: drag and spin parts into place.** Parts move loosely only in Assemble mode, so an
 assembly never moves when you didn't mean it to. Click **Assemble › Assemble Mode › Start**: the
 ribbon opens an **Assemble Mode** tab, as a sketch opens the Sketch tab, with Joint, Rigid Group,
@@ -922,7 +927,8 @@ More about flexible occurrences:
   pose, with its own joints. **Paste New** makes ordinary components at the saved pose. A
   pattern makes rigid occurrences.
 - **Ground.** Joints move only what is grounded or joined to something grounded. Ground the
-  occurrence, or join it to a grounded component, before you drive its joints. **Drive Joints**
+  occurrence, or join it to a grounded component, before you drive its joints. What the
+  linked design has grounded moves with the occurrence, not on its own. **Drive Joints**
   names the occurrence when it is not connected.
 - **Repeated parent.** When the occurrence is inside a component that has several occurrences,
   it shows the same pose in each of them.
