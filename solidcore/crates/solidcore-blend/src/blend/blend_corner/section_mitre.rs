@@ -111,6 +111,15 @@ struct Station {
     uv: [Point2; 2],
 }
 
+/// The determinant `(a . a)(b . b) - (a . b)^2` of the normal equations of two directions, from
+/// their cross product: subtracted, it is lost to rounding where they are 1e-7 or so apart, the
+/// turn that an arc of a few hundred millimetres written to four decimals leaves
+/// (tangency-labs/solidcraft#42116). `None` where they are parallel.
+fn turn_between(a: Vec3, b: Vec3) -> Option<f64> {
+    let det = a.cross(b).length_squared();
+    (det > EFF_ZERO * EFF_ZERO * a.dot(a) * b.dot(b)).then_some(det)
+}
+
 /// The station where the two rounds meet at their parameters across `v`, from the guesses
 /// `u` of their parameters along: Gauss-Newton on `S1(u1, v1) - S2(u2, v2)` in `u1, u2`.
 /// `None` where the directions along are parallel, the solve does not settle or the two
@@ -142,10 +151,9 @@ fn meet(
         };
         let r = p1 - p2;
         let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
-        let det = aa * bb - ab * ab;
-        if det <= EFF_ZERO * aa * bb {
+        let Some(det) = turn_between(a, b) else {
             return Ok(None);
-        }
+        };
         // the normal equations of r + a du1 - b du2
         let (ra, rb) = (r.dot(a), r.dot(b));
         let du1 = (ab * rb - bb * ra) / det;
@@ -211,10 +219,9 @@ fn leaving(
     };
     let q = b_across * dv[1] - a_across * dv[0];
     let (aa, ab, bb) = (a.dot(a), a.dot(b), b.dot(b));
-    let det = aa * bb - ab * ab;
-    if det <= EFF_ZERO * aa * bb {
+    let Some(det) = turn_between(a, b) else {
         return Ok(None);
-    }
+    };
     let (qa, qb) = (q.dot(a), q.dot(b));
     let du = [(bb * qa - ab * qb) / det, (ab * qa - aa * qb) / det];
     Ok(Some(Leaving {
