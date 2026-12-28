@@ -20,8 +20,8 @@ use solidcore_ops::sweep::{
     extrude, join_arcs, revolve, sweep_placed, zone_tolerance, Curve, DraftCorner, Join, SweepFrame,
 };
 use solidcore_ops::{
-    blend, make_box, make_cone, make_cylinder, make_sphere, session, Blend, Body, BooleanOp,
-    CheckLevel, Contract, Corners, Error, PointClass,
+    blend, make_box, make_cone, make_sphere, session, Blend, Body, BooleanOp, CheckLevel, Contract,
+    Corners, Error, PointClass,
 };
 use solidcore_record::brep::{
     Brep as Record, Curve as RecordCurve, Curve2, Loop as RecordLoop, Surface,
@@ -5648,6 +5648,7 @@ fn a_cut_over_the_end_of_a_block_touching_itself_decides_the_pinched_end_face() 
 /// solids keeps faces that bound no material".
 #[test]
 fn the_corners_between_a_bore_and_a_pocket_touching_it_are_cut_away() {
+    use solidcore::math::det::DetMath;
     all_fixes();
     let (r, round) = (2.7, 5.0);
     let quarter = r * r * (1.0 - PI / 4.0);
@@ -5699,13 +5700,13 @@ fn the_corners_between_a_bore_and_a_pocket_touching_it_are_cut_away() {
         let bored = || {
             less(
                 sized([-12.0, -12.0, -35.0], [24.0, 24.0, 35.0]),
-                make_cylinder([0.0, 0.0, -33.0], r, 33.0).unwrap(),
+                solidcore_ops::make_cylinder([0.0, 0.0, -33.0], r, 33.0).unwrap(),
             )
         };
         // the round of the pocket less a box over it
         let pocket = |corner: [f64; 2], size: [f64; 2]| {
             less(
-                make_cylinder([0.0, 0.0, floor], round, deep).unwrap(),
+                solidcore_ops::make_cylinder([0.0, 0.0, floor], round, deep).unwrap(),
                 sized(
                     [corner[0], corner[1], floor - 1.0],
                     [size[0], size[1], deep + 2.0],
@@ -5726,8 +5727,8 @@ fn the_corners_between_a_bore_and_a_pocket_touching_it_are_cut_away() {
 
         // the side of the pocket past y = r alone, and a piece on either side of its line
         let body = less(bored(), pocket([-6.0, -6.0], [12.0, 6.0 + r]));
-        let half = (r / round).acos();
-        let side = round * round * half - r * round * half.sin();
+        let half = (r / round).det_acos();
+        let side = round * round * half - r * round * half.det_sin();
         let want = bore - side * deep;
         grade("one side, before", &body, want);
         for turn in 0..2 {
