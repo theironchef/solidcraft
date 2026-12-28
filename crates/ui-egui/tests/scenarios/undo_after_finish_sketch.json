@@ -1,0 +1,22 @@
+[
+  {"note": "#41385: Finish Sketch, then Undo, opens the new sketch again with its last change, the 40 mm dimension, still there. The next Undo takes the dimension back."},
+  {"start": "sketch.create"},
+  {"click": {"plane": "XY"}},
+  {"start": "sketch.rectangle.two_point"},
+  {"click": {"sketch": [0, 0]}},
+  {"click": {"sketch": [30, 20]}},
+  {"key": "Escape"},
+  {"call": "engine.execute", "params": {"command": "sketch.dimension", "params": {"entities": ["l1"], "value": 40, "id": "width"}}},
+  {"start": "sketch.finish"},
+  {"expect": {"sketching": false, "errors": 0}},
+  {"key": "Z", "cmd": true},
+  {"expect": {"sketching": true, "errors": 0}},
+  {"expect": {"query": {"command": "sketch.inspect", "path": ["curves", 0, "end_at", 0], "value": 40}}},
+  {"shot": "undo_after_finish_sketch"},
+  {"key": "Y", "cmd": true},
+  {"expect": {"sketching": false}},
+  {"key": "Z", "cmd": true},
+  {"key": "Z", "cmd": true},
+  {"expect": {"sketching": true, "errors": 0}},
+  {"expect": {"query": {"command": "sketch.inspect", "path": ["curves", 0, "end_at", 0], "value": 30}}}
+]

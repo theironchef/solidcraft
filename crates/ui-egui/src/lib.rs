@@ -5351,13 +5351,16 @@ impl SolveApp {
             return;
         }
         self.prepare_sketch_exit();
+        // Undo right after Finish opens the sketch again as it was, its last change kept (#41385).
+        let finishes_model = command == "sketch.finish" && self.session.active_sheet_sketch.is_none();
+        let params = if finishes_model { json!({"undo_step": true}) } else { json!({}) };
         let serial = operations::serial();
         let result = if self.session.sketch_restore_marker().is_some() {
             // Finishing now restores the marker in the engine: evaluate the complete
             // command ahead so rebuilding later features stays off the window thread.
-            self.run_heavy_as(command, json!({}), serial)
+            self.run_heavy_as(command, params, serial)
         } else {
-            self.run(command, json!({}))
+            self.run(command, params)
         };
         if let Some((uid, sketch)) = redefine {
             self.redefine_after_finish = Some((serial, uid, sketch));

@@ -6,7 +6,8 @@ plane, in the view or on its browser row, offers **Create Sketch** on that plane
 While Create Sketch waits for its plane, the origin planes are shown, and the plane under the
 pointer (in the view, or its row in the browser) lights up and takes the grid, so you see which
 plane the sketch will lie on before you click.
-**Finish Sketch** returns to the model. **Cancel Sketch** (`sketch.cancel`) returns without
+**Finish Sketch** returns to the model. Undo right after it opens a new sketch
+again, as you left it. **Cancel Sketch** (`sketch.cancel`) returns without
 keeping what changed since the sketch was created or opened for editing: a new sketch is removed,
 an edited one goes back to how it was, as one step that Undo brings back.
 

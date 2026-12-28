@@ -3105,6 +3105,59 @@ fn cancel_works_after_undo_reopens_a_finished_new_sketch() {
     }
 }
 
+/// #41385: with `undo_step`, as Finish Sketch in the window asks for, Undo after Finish opens the
+/// sketch again with everything in it, and only the next Undo takes back its last change. The edit
+/// of a sketch that was there before gets no second step.
+#[test]
+fn undo_after_a_finish_with_its_own_step_keeps_the_last_sketch_change() {
+    let mut s = Session::default();
+    let id = run(&mut s, "sketch.create", json!({"plane": "XY"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 50]}));
+    run(&mut s, "sketch.dimension", json!({"entities": ["l1"], "value": 80}));
+    let drawn = s.doc.sketch(id).unwrap().clone();
+    let finish = json!({"undo_step": true});
+    run(&mut s, "sketch.finish", finish.clone());
+    assert_eq!(s.active_sketch, None);
+    let steps = s.undo.len();
+
+    assert_eq!(run(&mut s, "edit.undo", json!({}))["undone"], "Finish Sketch");
+    assert_eq!((s.active_sketch, s.doc.sketch(id).unwrap()), (Some(id), &drawn), "only the finish is taken back");
+    assert_eq!(run(&mut s, "edit.redo", json!({}))["redone"], "Finish Sketch");
+    assert_eq!((s.active_sketch, s.doc.sketch(id).unwrap()), (None, &drawn));
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.active_sketch, Some(id));
+    assert_eq!((s.doc.sketch(id).unwrap().curves.len(), drawn.constraints.len() - s.doc.sketch(id).unwrap().constraints.len()), (4, 1));
+
+    // the reopened sketch can be finished again, or cancelled as a whole
+    run(&mut s, "edit.redo", json!({}));
+    run(&mut s, "sketch.finish", finish.clone());
+    assert_eq!((s.undo.len(), s.redo.len()), (steps, 0));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(run(&mut s, "sketch.cancel", json!({}))["removed"], true);
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "sketch.finish", finish.clone());
+
+    // an edit that rolls the timeline back is one step, as before
+    run(&mut s, "solid.extrude", json!({"distance": 10}));
+    let (steps, before) = (s.undo.len(), s.doc.to_json());
+    run(&mut s, "sketch.edit", json!({"sketch": id}));
+    run(&mut s, "sketch.circle.center", json!({"center": [20, 20], "radius": 5}));
+    run(&mut s, "sketch.finish", finish.clone());
+    assert_eq!(s.undo.len(), steps + 1);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!((s.active_sketch, s.doc.to_json()), (None, before));
+    // and one opened and left as it was leaves none
+    for edit in [json!({"sketch": id}), json!({"sketch": id, "restore_marker": false})] {
+        let steps = s.undo.len();
+        run(&mut s, "sketch.edit", edit);
+        run(&mut s, "sketch.finish", finish.clone());
+        assert_eq!(s.undo.len(), steps);
+    }
+    run(&mut s, "sketch.edit", json!({"sketch": id}));
+    assert!(s.execute("sketch.finish", &json!({"undo_step": 1})).is_err());
+}
+
 /// A single retained last entry is insufficient: Undo can cross a second finished
 /// sketch and then reopen a drawing step of the first one.
 #[test]

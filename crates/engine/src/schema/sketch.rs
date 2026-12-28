@@ -89,6 +89,23 @@ pub struct ExitParams {
     pub restore_marker: Option<bool>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct FinishParams {
+    /// Restore the temporary editor marker (default true). False transfers it directly to
+    /// another editor without rebuilding the intermediate timeline.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub restore_marker: Option<bool>,
+    /// Give Finish an undo step of its own, as Finish Sketch in the window does (default false):
+    /// Undo then opens a new sketch again with everything in it, and the next Undo takes back its
+    /// last change. Without it, one Undo does both. The edit of a sketch made before is undone as
+    /// without it. For a model sketch only.
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub undo_step: Option<bool>,
+}
+
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct EditResult {
     pub sketching_view: u64,

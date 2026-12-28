@@ -18,7 +18,7 @@ use crate::schema::frame::SketchSolve;
 use crate::schema::parameters::WarnedFeature;
 use crate::schema::sketch::{
     AxisAlignParams, AxisAlignResult, CoincidentMade, CoincidentParams, CoincidentResult, CollinearParams, ConcentricParams, Constrained,
-    ConstraintResult, EditParams, EditResult, EqualMade, EqualParams, EqualResult, ExitParams, FixOutcome, FixParams, FixResult,
+    ConstraintResult, EditParams, EditResult, EqualMade, EqualParams, EqualResult, ExitParams, FinishParams, FixOutcome, FixParams, FixResult,
     HorizontalVerticalParams, MidpointParams, ParallelParams, PerpendicularParams, SymmetryMode, SymmetryParams, SymmetryResult, TangentMade,
     TangentParams, TangentResult,
 };
@@ -93,6 +93,7 @@ const SOLVE_CONTRACT: TypedContract<SolveParams> = TypedContract::new();
 const DRAW_DIMENSIONED_CONTRACT: TypedContract<DrawDimensionedParams> = TypedContract::new();
 const EDIT_CONTRACT: TypedContract<EditParams> = TypedContract::new();
 const EXIT_CONTRACT: TypedContract<ExitParams> = TypedContract::new();
+const FINISH_CONTRACT: TypedContract<FinishParams> = TypedContract::new();
 const HORIZONTAL_VERTICAL_CONTRACT: TypedContract<HorizontalVerticalParams> = TypedContract::new();
 const AXIS_ALIGN_CONTRACT: TypedContract<AxisAlignParams> = TypedContract::new();
 const COINCIDENT_CONTRACT: TypedContract<CoincidentParams> = TypedContract::new();
@@ -139,8 +140,8 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("sketch.finish", "Finish Sketch", crate::checked!("sketch.finish", finish_sketch))
         .in_sketch_part()
         .at("SKETCH", "FINISH SKETCH").icon("finish").enabled(super::has_sketch_edit).noundo()
-        .contract(&EXIT_CONTRACT).output(output_schema_for::<crate::schema::drawing_sketch::FinishResult>)
-        .params("restore_marker?: bool (default true); false transfers the temporary marker directly to another editor without rebuilding the intervening timeline. A model sketch reports features that worked before the edit and now fail in `failing`, and in `warnings` the features whose warning the edit gave, changed or ended, as {feature, warning}: the warning now, null when it ended"),
+        .contract(&FINISH_CONTRACT).output(output_schema_for::<crate::schema::drawing_sketch::FinishResult>)
+        .params("restore_marker?: bool (default true); false transfers the temporary marker directly to another editor without rebuilding the intervening timeline. undo_step?: bool (default false), for a model sketch: true gives Finish an undo step of its own, as in the window, so Undo opens a new sketch again with everything in it. A model sketch reports features that worked before the edit and now fail in `failing`, and in `warnings` the features whose warning the edit gave, changed or ended, as {feature, warning}: the warning now, null when it ended"),
     CommandSpec::new("sketch.cancel", "Cancel Sketch", crate::checked!("sketch.cancel", cancel_sketch))
         .in_sketch_part()
         .at("SKETCH", "FINISH SKETCH")
@@ -2223,7 +2224,31 @@ fn finish_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     if s.sheet_sketching() {
         return super::drawing_sketch::finish(s, p);
     }
-    finish_model_edit(s, restore, true)
+    let before = (finish_step_asked(p)? && finish_needs_step(s)).then(|| Snapshot::of(s, "Finish Sketch"));
+    let finished = finish_model_edit(s, restore, true)?;
+    // A finish that changed the design has its step from `execute`, like any other command.
+    if let Some(step) = before.filter(|step| std::sync::Arc::ptr_eq(&step.doc, &s.doc)) {
+        s.undo.push(step);
+        s.trim_undo_history();
+        // As after any new step of the model; a drawing's redo steps still hold.
+        s.redo.retain(|step| step.part.is_some());
+    }
+    Ok(finished)
+}
+
+fn finish_step_asked(p: &Value) -> Result<bool> {
+    match p.get("undo_step") {
+        None => Ok(false),
+        Some(Value::Bool(step)) => Ok(*step),
+        _ => Err(bad("sketch.finish", "`undo_step` must be a boolean")),
+    }
+}
+
+/// Whether the open model sketch was made in this edit: its steps are the history's own, so Undo
+/// after Finish would take back the last of them along with the finish (#41385). The edit of a
+/// sketch that was there before keeps its Undo.
+fn finish_needs_step(s: &Session) -> bool {
+    s.sketch_entry.as_ref().is_some_and(|entry| s.active_sketch == Some(entry.sketch) && entry.doc.feature(entry.sketch).is_none())
 }
 
 /// Whether Finish Sketch removes the sketch `id` instead of keeping it. Only a sketch a person
