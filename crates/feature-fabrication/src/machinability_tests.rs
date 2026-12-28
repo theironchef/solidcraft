@@ -7,13 +7,51 @@ use cad_values::Vec3;
 use solidcraft_kernel::api::record::brep::{
     Brep, Curve, Curve2, Edge, EdgeUseRef, Face, Frame, Loop, OrientedEdge, OrientedFace, Shell, Surface, Vertex,
 };
-use solidcraft_kernel::query::Query;
+use solidcraft_kernel::api::topology::{BodyTopology, TopoLoop};
+use solidcraft_kernel::query::{Query, face_form_turns};
 use solidcraft_math::prelude::*;
 
 use super::{
-    ACCEPT, BACK, CENTER_OUT, GRID, Gap, Grid, LEVEL, Limits, MAX_CHECKS, MAX_PAIRS, PARALLEL, Report, Row, SAG, Slab, ThinWall, across, analyse,
-    boundary, collect_slabs, extent, farthest, gaps_with, label_forward, overlap, probe, thin_walls_with,
+    ACCEPT, BACK, CENTER_OUT, Crease, GRID, Gap, Grid, LEVEL, Limits, MAX_CHECKS, MAX_PAIRS, PARALLEL, Parts, Report, Row, SAG, Slab, ThinWall,
+    across, analyse_parts, boundary, collect_slabs, extent, farthest, gaps_with, overlap, probe, thin_walls_with,
 };
+
+/// The parts of a hand-built record, as [`Parts::of`] reads them of a body: these fixtures are
+/// open or unfinished, and no body is made of them.
+fn parts_of(record: &Brep) -> Parts {
+    let topology = BodyTopology::Record(record);
+    let used = |f: usize| {
+        record.shells.iter().find_map(|s| match s {
+            Shell::Faces { faces, .. } => faces.iter().find(|of| of.face as usize == f).map(|of| of.forward),
+            _ => None,
+        })
+    };
+    let faces: Vec<super::Face> = (record.faces.iter().enumerate())
+        .map(|(f, face)| super::Face { surface: face.surface.clone(), loops: topology.face_loops(f).unwrap_or_default() })
+        .collect();
+    let poles = faces.iter().flat_map(|f| &f.loops).filter_map(|l| match l {
+        TopoLoop::Vertex(v) => Some((*v, Vec3::from(record.vertices[*v as usize].point))),
+        TopoLoop::Edges(_) => None,
+    });
+    Parts {
+        forward: (0..faces.len()).map(|f| Some(used(f)? != face_form_turns(record, f)?)).collect(),
+        edges: record.edges.len(),
+        creases: (record.edges.iter().enumerate())
+            .filter_map(|(edge, e)| {
+                let [a, b] = topology.edge_face_pair(edge).filter(|[a, b]| a != b)?;
+                let curve = solidcraft_kernel::EdgeExact { curve: e.curve.clone(), form: e.nurbs.as_deref().cloned(), interval: e.interval };
+                Some(Crease { edge, faces: [a as usize, b as usize], curve })
+            })
+            .collect(),
+        poles: poles.collect(),
+        faces,
+    }
+}
+
+/// [`super::analyse`] of a hand-built record.
+fn analyse(query: &Query, setups: &[Vec3], min_wall: f64, max_gap: f64) -> crate::Result<Report> {
+    analyse_parts(query, || Ok(parts_of(query.record())), setups, min_wall, max_gap)
+}
 
 fn frame(origin: [f64; 3]) -> Frame {
     Frame { origin, x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] }
@@ -205,8 +243,9 @@ fn a_shadow_ray_goes_as_far_as_the_body() {
         let q = Query::new(&r);
         let samples: Vec<Vec<Vec3>> =
             (0..r.edges.len()).map(|e| q.edge_points(e, SAG).unwrap_or_default().into_iter().map(|(_, p)| p).collect()).collect();
-        let bounds: Vec<Vec<Vec3>> = r.faces.iter().map(|f| boundary(&r, f, &samples)).collect();
-        farthest(&r, &samples, &bounds)
+        let parts = parts_of(&r);
+        let bounds: Vec<Vec<Vec3>> = parts.faces.iter().map(|f| boundary(&parts, f, &samples)).collect();
+        farthest(&parts, &samples, &bounds)
     };
     // The wall's corners are up to √(3² + 3² + 2²) = 4.69 mm apart.
     let wall = far(None);
@@ -283,8 +322,9 @@ fn prepare(record: &Brep) -> (Vec<Slab>, Vec<Vec<Vec3>>) {
     let samples: Vec<Vec<Vec3>> = (0..record.edges.len())
         .map(|e| query.edge_points(e, SAG).map(|pts| pts.into_iter().map(|(_, p)| p).filter(|p| p.is_finite()).collect()).unwrap_or_default())
         .collect();
-    let bounds: Vec<Vec<Vec3>> = record.faces.iter().map(|f| boundary(record, f, &samples)).collect();
-    let slabs = collect_slabs(record, &label_forward(record), &bounds);
+    let parts = parts_of(record);
+    let bounds: Vec<Vec<Vec3>> = parts.faces.iter().map(|f| boundary(&parts, f, &samples)).collect();
+    let slabs = collect_slabs(&parts, &bounds);
     (slabs, bounds)
 }
 
