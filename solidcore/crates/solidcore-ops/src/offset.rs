@@ -37,6 +37,7 @@ use solidcore::offset::construction::extract_sheet::{
     carry_edge_attributes, construct_offset_sheet,
 };
 use solidcore::offset::construction::mitres::sheet_meets_sharply;
+use solidcore::offset::creased_seams::cut_at_creased_seams;
 use solidcore::offset::draft::{draft_surfaces, Draft, DraftRefusal};
 use solidcore::offset::offset_executive::by_shell::{
     offset_by_shell, offset_faces_by_shell, shell_by_shell,
@@ -2238,31 +2239,20 @@ pub fn offset_solid(body: &Body, distance: f64, round: bool) -> Result<()> {
             extend_convex_edges: !round,
             ..offset_options(distance)
         };
-        let mut outset = |k: &mut Kernel, x: &mut Brep| match offset_by_shell(k, x, options) {
-            Ok(Some(made)) => Ok(made),
-            Ok(None) => offset_brep_simple(k, x, options),
-            Err(e) => Err(e),
-        };
-        let made = match torus_grown_past_its_hole(k, b, distance) {
-            Ok(Some(made)) => Ok(made),
-            Ok(None) => match offset_with_pinched_rims(k, b, distance, round, &mut outset) {
-                Ok(Some(made)) => Ok(made),
-                Ok(None) => outset(k, b),
-                Err(e) => Err(e),
-            },
-            Err(e) => Err(e),
-        };
-        // (solidcore#3762) a sharp inset refused where a neck narrower than two insets joins
-        // two heads: each head's inset, the neck cut out first
-        let made = match made {
-            Err(e) if !e.is_cancelled() && !round && distance < 0.0 => {
-                match inset_cutting_necks(k, b, options) {
-                    Ok(Some(inset)) => Ok(inset),
-                    Err(again) if again.is_cancelled() => Err(again),
-                    _ => Err(e),
-                }
+        // (#42136) a wall that meets itself at a corner, cut in two so that the corner is one
+        // between two faces; the body as it is where the cut one is refused
+        let halved = if round {
+            None
+        } else {
+            match cut_at_creased_seams(k, b) {
+                Err(e) if e.is_cancelled() => return Err(e),
+                cut => cut.unwrap_or_default(),
             }
-            made => made,
+        };
+        let made = match halved.map(|mut cut| offset_solid_made(k, &mut cut, options)) {
+            Some(Ok(made)) => Ok(made),
+            Some(Err(e)) if e.is_cancelled() => Err(e),
+            _ => offset_solid_made(k, b, options),
         };
         match made {
             Ok(mut made) => {
@@ -2281,6 +2271,41 @@ pub fn offset_solid(body: &Body, distance: f64, round: bool) -> Result<()> {
             Err(e) => Ok(Err(status(e, &in_list(b)))),
         }
     })?
+}
+
+/// [`offset_solid`]'s offset of the closed manifold solid `b`, not yet held to its contract.
+fn offset_solid_made(
+    k: &mut Kernel,
+    b: &mut Brep,
+    options: OffsetOptions,
+) -> solidcore::Result<Brep> {
+    let (distance, round) = (options.distance, !options.extend_convex_edges);
+    let mut outset = |k: &mut Kernel, x: &mut Brep| match offset_by_shell(k, x, options) {
+        Ok(Some(made)) => Ok(made),
+        Ok(None) => offset_brep_simple(k, x, options),
+        Err(e) => Err(e),
+    };
+    let made = match torus_grown_past_its_hole(k, b, distance) {
+        Ok(Some(made)) => Ok(made),
+        Ok(None) => match offset_with_pinched_rims(k, b, distance, round, &mut outset) {
+            Ok(Some(made)) => Ok(made),
+            Ok(None) => outset(k, b),
+            Err(e) => Err(e),
+        },
+        Err(e) => Err(e),
+    };
+    // (solidcore#3762) a sharp inset refused where a neck narrower than two insets joins
+    // two heads: each head's inset, the neck cut out first
+    match made {
+        Err(e) if !e.is_cancelled() && !round && distance < 0.0 => {
+            match inset_cutting_necks(k, b, options) {
+                Ok(Some(inset)) => Ok(inset),
+                Err(again) if again.is_cancelled() => Err(again),
+                _ => Err(e),
+            }
+        }
+        made => made,
+    }
 }
 
 /// Where each vertex of `b` lies.

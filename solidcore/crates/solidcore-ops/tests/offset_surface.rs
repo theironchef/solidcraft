@@ -2781,3 +2781,119 @@ fn issue_3758_draft_of_hole_judges_face_span_not_cutting_tool() {
         "expected DraftConeCloses refusal at 1.95°, got {err:?}"
     );
 }
+
+/// solidcraft#42136: a wall that is one face closing on itself at a corner (the outline is one
+/// open spline whose ends meet) moves with its solid's sharp offset, the corner drawn on to a
+/// point. It was refused at every distance, and so was a Combine with a sharp offset of such a
+/// tool. The outline here is a drop, one Bezier curve from the origin round and back to it.
+#[test]
+fn a_wall_that_closes_on_itself_at_a_corner_keeps_the_corner_in_a_sharp_offset() {
+    use solidcore_ops::boolean::{boolean, BooleanOp};
+    use solidcore_ops::offset::offset_solid;
+    use solidcore_ops::sweep::{extrude, loft, Curve, DraftCorner};
+    const LEGS: [[f64; 2]; 4] = [[0.0, 0.0], [60.0, 40.0], [60.0, -40.0], [0.0, 0.0]];
+    // the drop turned by `a` about the origin, at the height `z`
+    let drop = |a: f64, z: f64| Curve::Nurbs {
+        degree: 3,
+        points: LEGS
+            .iter()
+            .map(|p| {
+                let (s, c) = a.sin_cos();
+                [c * p[0] - s * p[1], s * p[0] + c * p[1], z, 1.0]
+            })
+            .collect(),
+        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+    };
+    // The area of the drop with its outline moved out by d. The drop is the same on both sides of
+    // the x axis: twice the sum of y dx along the upper half, x = 180 t (1 - t) and
+    // y = 120 t (1 - t)(1 - 2 t). Moved in, that half starts where it comes to the axis; moved
+    // out, it runs straight on to the axis from the corner's end.
+    let moved = |d: f64| {
+        let n = 200_000;
+        let at = |i: i32| {
+            let t = 0.5 * f64::from(i) / f64::from(n);
+            let (dx, dy) = (
+                180.0 * (1.0 - 2.0 * t),
+                120.0 * (1.0 - 6.0 * t + 6.0 * t * t),
+            );
+            let l = dx.hypot(dy);
+            let (x, y) = (
+                180.0 * t * (1.0 - t),
+                120.0 * t * (1.0 - t) * (1.0 - 2.0 * t),
+            );
+            (x - d * dy / l, y + d * dx / l)
+        };
+        let (x, y) = at(0);
+        // (the outline leaves the corner with a slope of 2/3)
+        let mut last = if d > 0.0 { (x - 1.5 * y, 0.0) } else { (x, y) };
+        let mut half = 0.0;
+        for i in 0..=n {
+            let next = at(i);
+            if next.1 > 0.0 || i == n {
+                if last.1 < 0.0 {
+                    let s = last.1 / (last.1 - next.1);
+                    last = (last.0 + s * (next.0 - last.0), 0.0);
+                }
+                half += 0.5 * (last.1 + next.1) * (next.0 - last.0);
+            }
+            last = next;
+        }
+        2.0 * half
+    };
+    let up = [0.0, 0.0, 1.0];
+    let plain = || {
+        extrude(
+            &[drop(0.0, 0.0)],
+            up,
+            20.0,
+            0.0,
+            DraftCorner::Curvature,
+            true,
+        )
+        .unwrap()
+    };
+    let whole = plain().volume(1e-10).unwrap();
+    assert!(rel(whole, moved(0.0) * 20.0) < 1e-9, "{whole}");
+    let sound = |body: &Body, what: &str| {
+        let report = body.check(solidcore_ops::CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{what}: {}", report.text);
+        body.volume(1e-9).unwrap()
+    };
+    for d in [0.2, 1.0, 0.01, -0.2, -1.0] {
+        let body = plain();
+        offset_solid(&body, d, false).unwrap_or_else(|e| panic!("moved {d}: {e}"));
+        let (got, want) = (
+            sound(&body, &format!("moved {d}")),
+            moved(d) * (20.0 + 2.0 * d),
+        );
+        assert!(rel(got, want) < 1e-6, "moved {d}: {got}, want {want}");
+        // a bore of radius 3 through the drop closes in by the move
+        let bore = make_cylinder([25.0, 0.0, -5.0], 3.0, 30.0).unwrap();
+        let body = boolean(plain(), bore, BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        offset_solid(&body, d, false).unwrap_or_else(|e| panic!("bored, moved {d}: {e}"));
+        let got = sound(&body, &format!("bored, moved {d}"));
+        let want = (moved(d) - PI * (3.0 - d).powi(2)) * (20.0 + 2.0 * d);
+        assert!(
+            rel(got, want) < 1e-6,
+            "bored, moved {d}: {got}, want {want}"
+        );
+    }
+    // lofted to the drop turned by 0.2 rad, 20 up; the volumes are sums over 24 sections of the
+    // offset wall, worked out apart from the kernel, the wall running on straight past the corner
+    for (d, want) in [
+        (0.2, 15_041.916_09),
+        (1.0, 18_236.869_94),
+        (-0.2, 13_590.441_05),
+        (-1.0, 10_964.870_61),
+    ] {
+        let body = loft(&[vec![drop(0.0, 0.0)], vec![drop(0.2, 20.0)]], 1, true).unwrap();
+        offset_solid(&body, d, false).unwrap_or_else(|e| panic!("lofted, moved {d}: {e}"));
+        let got = sound(&body, &format!("lofted, moved {d}"));
+        assert!(
+            rel(got, want) < 1e-6,
+            "lofted, moved {d}: {got}, want {want}"
+        );
+    }
+}

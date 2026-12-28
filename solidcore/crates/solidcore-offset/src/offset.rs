@@ -5,6 +5,7 @@
 //! `SM_API/SmApiBrep`.
 
 pub mod construction;
+pub mod creased_seams;
 pub mod curve_on_surfaces;
 pub mod draft;
 pub mod offset_executive;
