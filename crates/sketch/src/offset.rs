@@ -978,8 +978,7 @@ impl Sketch {
             for i in 0..if offset.closed { n } else { n.saturating_sub(1) } {
                 let j = (i + 1) % n;
                 let (Some(from), Some(to)) = (outline.get(i), outline.get(j)) else { continue };
-                // Where source `i` ends and source `j` starts, the way the chain runs.
-                let (e, s) = (if from.3 == Some(false) { from.1 } else { from.2 }, if to.3 == Some(false) { to.2 } else { to.1 });
+                let (e, s) = (chain_ends(from).1, chain_ends(to).0);
                 let near = |p: usize, q: Vec2| self.point(p).is_some_and(|at| at.dist(q) <= 1e-6);
                 // An arc the distance used up was left out too (#11251): it has a copy again once
                 // its radius is larger than the distance.
@@ -1026,7 +1025,7 @@ impl Sketch {
                 let curve = self.curves.get(find(id).ok_or_else(bad)?).ok_or_else(bad)?;
                 let CurveKind::Arc { c, a, b } = curve.kind else { return Err(bad()) };
                 let i = ends_at.iter().position(|end| *end == c).filter(|i| offset.closed || i + 1 < n).ok_or_else(bad)?;
-                let touch = (outline.get(i).ok_or_else(bad)?.2, outline.get((i + 1) % n).ok_or_else(bad)?.1);
+                let touch = (chain_ends(outline.get(i).ok_or_else(bad)?).1, chain_ends(outline.get((i + 1) % n).ok_or_else(bad)?).0);
                 if touch.0.dist(touch.1) > 1e-6 || rounds.insert(i, (self.point(c).ok_or_else(bad)?, a, b)).is_some() {
                     return Err(bad());
                 }
@@ -1138,6 +1137,12 @@ impl Sketch {
 /// A piece of a closed outline: its shape, its two ends, and for an arc whether the chain follows
 /// it forward.
 type Outline = (Shape, Vec2, Vec2, Option<bool>);
+
+/// Where a source starts and ends, the way the chain runs: an arc followed backwards starts at
+/// its second end.
+fn chain_ends((_, a, b, forward): &Outline) -> (Vec2, Vec2) {
+    if *forward == Some(false) { (*b, *a) } else { (*a, *b) }
+}
 
 /// The closed offset outline's pieces, each cut to its joints: a line between them, an arc
 /// anticlockwise from one to the other the way its source runs (`outline`: anticlockwise when

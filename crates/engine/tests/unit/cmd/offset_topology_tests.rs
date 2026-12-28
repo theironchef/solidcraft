@@ -206,6 +206,65 @@ fn an_outline_inside_a_dog_bone_rounds_each_notch() {
     check(&reopened);
 }
 
+/// #7798: a bone of two lines and four arcs of 10 mm whose ends cross in a notch, not in a cusp.
+/// From 2 mm inside the arcs' copies no longer meet there, and a round about the notch joins them.
+/// Whichever curve is picked and whichever way its line was drawn, the chain runs either way round
+/// the bone, and the outline is the same.
+#[test]
+fn a_bone_offset_inside_rounds_its_notches_whichever_way_the_chain_runs() {
+    use cad_geom::det::DetMath;
+    use std::f64::consts::FRAC_PI_2;
+    // Centres at (30, 8) and its mirror images; the notches are at (36, 0) and (-36, 0). A quarter of
+    // the outline `inward` inside: a strip under the line, the triangle between a centre, the notch
+    // and the point under the centre, and the arc's sector beside it, less the round's.
+    let area = |inward: f64| {
+        let r = 10.0 - inward;
+        let quarter = if inward > 2.0 {
+            let at_notch = 0.8f64.det_asin();
+            24.0 + 0.5 * r * r * (FRAC_PI_2 + at_notch) - 0.5 * inward * inward * at_notch
+        } else {
+            4.0 * (r * r - 64.0).sqrt() + 0.5 * r * r * (FRAC_PI_2 + (8.0 / r).det_asin())
+        };
+        4.0 * (30.0 * (18.0 - inward) + quarter)
+    };
+    for backwards in [false, true] {
+        for picked in ["l1", "a1", "a2", "l2", "a3", "a4"] {
+            for inward in [1.0, 1.9, 3.0, 5.0, 9.0, -5.0] {
+                let what = format!("{picked}, lines backwards: {backwards}, {inward} mm inside");
+                let mut session = crate::session();
+                run(&mut session, "sketch.create", json!({"plane":"XY","name":"Bone"}));
+                let sketch = session.active_sketch.unwrap();
+                let line = |session: &mut Session, from: [i32; 2], to: [i32; 2]| {
+                    let points = if backwards { [to, from] } else { [from, to] };
+                    run(session, "sketch.line", json!({"points":points,"closed":false}));
+                };
+                let arc = |session: &mut Session, center: [i32; 2], start: [i32; 2], end: [i32; 2]| {
+                    run(session, "sketch.arc.center_point", json!({"center":center,"start":start,"end":end}));
+                };
+                line(&mut session, [-30, -18], [30, -18]);
+                arc(&mut session, [30, -8], [30, -18], [36, 0]);
+                arc(&mut session, [30, 8], [36, 0], [30, 18]);
+                line(&mut session, [30, 18], [-30, 18]);
+                arc(&mut session, [-30, 8], [-30, 18], [-36, 0]);
+                arc(&mut session, [-30, -8], [-36, 0], [-30, -18]);
+                let side = if inward > 0.0 { [0, 0] } else { [0, -100] };
+                run(&mut session, "sketch.offset", json!({"curves":[picked],"distance":f64::abs(inward),"side":side}));
+                let state = session.model.state();
+                let mut sk = state.sketch(sketch).unwrap().sketch.clone();
+                let outputs = sk.offsets.last().unwrap().outputs.clone();
+                assert_eq!(outputs.len(), if inward > 2.0 { 8 } else { 6 }, "{what}");
+                sk.constraints.clear();
+                sk.offsets.clear();
+                sk.curves.retain(|curve| outputs.contains(&curve.id));
+                let profiles = solidcraft_sketch::find_profiles(&sk);
+                assert_eq!(profiles.len(), 1, "{what}");
+                let (found, expected) = (profiles[0].area, area(inward));
+                assert!((found - expected).abs() < 1e-6, "{what}: area {found}, not {expected}");
+            }
+        }
+    }
+}
+
 /// #38542: a rounded outline whose corners miss tangency by 8.6e-6 and 1.2e-7 rad. At some
 /// distances rounding hides where a line's copy meets the next arc's, and the offset got a round
 /// there, a whole circle about the corner, or could not be changed to that distance.
