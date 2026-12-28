@@ -1644,6 +1644,9 @@ fn swap_for_link(s: &mut Session, sc: &Scope, file: &Path) -> Result<Swapped> {
     let shown = file.display().to_string();
     // No mesh bodies: `scope` refuses a component that holds one.
     let ((_, sf, faces, _, properties, _, _), _) = session_bodies(&part, &shown, false, false)?;
+    // A component without bodies (one just made, to be modelled in a file of its own, or a frame of
+    // sketches) links its sketches and construction geometry instead (#16826).
+    let no_body = super::references::holds_no_body(&sf.kind, &[]);
     // The link has a body per piece: a body in pieces keeps its name on the first
     let mut solids = Vec::new();
     let mut shared = Vec::new();
@@ -1692,6 +1695,10 @@ fn swap_for_link(s: &mut Session, sc: &Scope, file: &Path) -> Result<Swapped> {
     }
     let path = stored(s.path.as_deref(), file);
     s.doc_mut().links.insert(comp, DesignLink { path: file.to_string_lossy().into_owned(), feature: id, source_names, ..Default::default() });
+    if no_body {
+        // Its warning that the design is empty is no news to whoever made it from an empty component.
+        super::references::bring(s, comp, &sc.name, &super::references::of_design(&part))?;
+    }
     s.refresh();
     rename_joint_faces(s, &state, id, &sc.own);
     if let Some(e) = s.model.result(id).and_then(|r| r.error.clone()) {
@@ -1858,6 +1865,15 @@ pub(super) fn break_link(s: &mut Session, comp: u64, link: &DesignLink) -> Resul
         s.doc_mut().links.remove(&comp);
         out.notices.push(format!(
             "{name} was linked to a file a STEP reader or an importer read, which has no history: it keeps its bodies as imported bodies"
+        ));
+        return Ok(out);
+    }
+    // What was built on the copies of the design's sketches refers to those copies: the design's
+    // history, brought in beside them, would leave it on none of its features.
+    if link.references.is_some() {
+        s.doc_mut().links.remove(&comp);
+        out.notices.push(format!(
+            "{name} keeps what the link brought as it is, without history: its sketches and construction geometry stay fixed copies, without the dimensions and constraints they have in the linked design"
         ));
         return Ok(out);
     }

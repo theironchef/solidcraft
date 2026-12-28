@@ -49,6 +49,8 @@ pub(super) use extract::extract_for_split;
 pub(super) use extract::file_in_use;
 pub(super) use extract::same_shape;
 pub(crate) use extract::unlinked;
+#[path = "component_link_references.rs"]
+mod references;
 #[path = "component_link_tree.rs"]
 mod tree;
 use link_parameters::{LinkParameters, link_parameters, parameters_json, parameters_map, with_parameters};
@@ -94,7 +96,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&INSERT_DESIGN_CONTRACT)
         .output(output_schema_for::<InsertDesignResult>)
         .params(
-        "path: a .sc design, or a file an installed importer plugin reads (format?: its plugin.entry, default the importer that claims the extension; options?: its declared options) → a new component linked to it, holding its solid bodies as placed in that design, its canvases and decals where the design shows them, and a copy of its design properties; \
+        "path: a .sc design, or a file an installed importer plugin reads (format?: its plugin.entry, default the importer that claims the extension; options?: its declared options) → a new component linked to it, holding its solid and mesh bodies as placed in that design, its canvases and decals where the design shows them, and a copy of its design properties; a design without bodies comes in for its sketches and construction geometry, as fixed copies component.update_links moves with it (they bring no dimensions, constraints or parameters); \
          document?: the design itself, as its JSON, for a design open in the session that has no file yet: its bodies come in as they are and the link names no file (not with path); \
          configuration?: a row name or id (null or omitted: the saved source state); configuration_identity?: expected row creation identity, an unsigned integer or null for a legacy row without one (requires an explicit non-null configuration; omitted: unchecked); \
          parameters?: {name: expression} values to build the design with on top of the row (kept with the link; refused outside the limits the design declares); \
@@ -129,7 +131,8 @@ pub static COMMANDS: &[CommandSpec] = &[
          bool (default false: refuses a linked design with a failing feature; true: updates from surviving solid bodies and records failing \
          features in warnings) — reads the linked design or STEP files again and replaces \
          their bodies where they changed, and their part properties (part number, revision…) where the design changed them and this \
-         design did not, as one undo step; → updated, unchanged, failed ([{component, name, error}]), warnings (also \
+         design did not, as one undo step; the sketches and construction geometry of a design linked without bodies move to where \
+         that design has them now; → updated, unchanged, failed ([{component, name, error}]), warnings (also \
          features that newly fail and joints whose faces are gone or that no longer solve); a file an importer plugin read is read again by that plugin when its bytes changed, not when they did not, and not at all, with no plugin run, while it is outside the design's folder and its folder is not allowed (Preferences, General); a plugin that is gone, turned off or not the one named keeps the bodies and is named in failed; a KiCad board opened from a .kicad_pcb is read again by SolidCraft with the options it was opened with, replacing the component's bodies, under the same folder rule",
     ),
     CommandSpec::new("component.relink", "Relink Source", crate::checked!("component.relink", relink))
@@ -175,7 +178,8 @@ pub static COMMANDS: &[CommandSpec] = &[
          of this one component), joints and the looks given here; links inside that design are broken the same way, so nothing \
          stays linked. A design that can't be read (missing, unreadable, not allowed) or whose history can't come in keeps its \
          bodies as they are, without history, and warnings say which file and why; a STEP file or a file an importer read has \
-         no history and keeps its bodies. A link that keeps the design's components is the exception: its components \
+         no history and keeps its bodies. A link that brought sketches and construction geometry (its design had no bodies) keeps them \
+         as fixed copies, with a notice. A link that keeps the design's components is the exception: its components \
          are already components of this design, so they stay as ordinary components with the bodies the link read \
          and its history is not brought in (its components would come a second time; a notice says so), after every \
          flexible occurrence is made rigid: warnings name the joints that removes, and say that the components, held by \
@@ -365,6 +369,10 @@ pub(super) fn leave_out_linked_bodies(design: &mut std::borrow::Cow<'_, Document
     let features: Vec<u64> = doc
         .links
         .iter()
+        // A design without bodies has none to leave out.
+        .filter(|(comp, link)| {
+            mesh_feature_of(doc, **comp, link).is_some() || !doc.feature(link.feature).is_some_and(|f| references::holds_no_body(&f.kind, &[]))
+        })
         .filter(|(comp, link)| link.importer.is_none() && link_file_problem(doc, **comp, link, from).is_none())
         .flat_map(|(comp, l)| {
             let meshes = if l.is_design() { mesh_feature_of(doc, *comp, l) } else { None };
@@ -1561,6 +1569,7 @@ fn left_out_bodies(link: &DesignLink, from: Option<&str>, mode: StepImportMode, 
         }
     };
     let (name, kind, body_names, invisible, warnings, import, faces, digest, meshes, repair_notes, source_tree) = read.map_err(EngineError::Other)?;
+    references::refuse_lost_bodies(link, &kind, &meshes, &file.display().to_string())?;
     let changed = link.file_sha256.as_deref().is_some_and(|kept| !digest.matches(kept));
     Ok((solidcraft_io::StepFeature { name, kind, body_names, invisible, warnings, import }, faces, changed, meshes, repair_notes, source_tree))
 }
@@ -1649,8 +1658,9 @@ fn read_once(
 /// properties, its mesh bodies as placed in it, and source repair notes.
 type Linked = (String, solidcraft_io::StepFeature, Vec<Vec<String>>, solidcraft_doc::Metadata, Vec<SourceProperties>, Vec<MeshData>, Vec<String>);
 
-/// A linked design's canvases and decals, each on a plane in the design's own coordinates (the
-/// frame its linked bodies come in) and with the face it is attached to there.
+/// What a linked design has besides its bodies. Its canvases and decals, each on a plane in the
+/// design's own coordinates (the frame its linked bodies come in) and with the face it is attached
+/// to there; and its sketches and construction geometry, for a link that brings them.
 #[derive(Clone, Default)]
 struct LinkedImages {
     images: Vec<LinkedImage>,
@@ -1658,6 +1668,8 @@ struct LinkedImages {
     unplaced: Vec<ObjectId>,
     /// What could not be carried as it is.
     warnings: Vec<String>,
+    /// The design's sketches and construction geometry ([`references::of_design`]).
+    references: references::LinkedReferences,
 }
 
 #[derive(Clone)]
@@ -2549,7 +2561,7 @@ struct LinkedDesignKey {
     joints: bool,
 }
 
-type LinkedDesignEntry = (LinkedDesignKey, Linked, tree::SourceTree);
+type LinkedDesignEntry = (LinkedDesignKey, Linked, tree::SourceTree, references::LinkedReferences);
 const LINKED_DESIGN_CACHE_SIZE: usize = 8;
 
 /// Per-command linked-design read cache stored on [`solidcraft_doc::KeptResults`]: shared between
@@ -2563,15 +2575,15 @@ struct LinkedDesignCache(Vec<LinkedDesignEntry>);
 
 /// The solid bodies of the design at `file`, in `configuration`, evaluated under `s.validation()`,
 /// as an Import feature, with the design's structure when `structure` asks for it
-/// ([`session_bodies`]) and the digest of the bytes read, which the link keeps
-/// ([`DesignLink::file_sha256`], #9739).
+/// ([`session_bodies`]), its sketches and construction geometry ([`references::of_design`]) and the
+/// digest of the bytes read, which the link keeps ([`DesignLink::file_sha256`], #9739).
 fn linked_bodies_read(
     s: &Session,
     file: &Path,
     configuration: Option<SelectedConfiguration>,
     structure: bool,
     joints: bool,
-) -> Result<(Linked, tree::SourceTree, String)> {
+) -> Result<(Linked, tree::SourceTree, references::LinkedReferences, String)> {
     if is_cancelled() {
         return Err(EngineError::Other("cancelled".into()));
     }
@@ -2582,13 +2594,13 @@ fn linked_bodies_read(
     let sha = FileDigests::of(&bytes, false).current().to_string();
     let key = kept.as_ref().map(|_| LinkedDesignKey { file: absolute(file), sha256: sha.clone(), configuration, validation, structure, joints });
     if let (Some(kept), Some(key)) = (kept.as_deref(), key.as_ref())
-        && let Some(Some((linked, source))) = kept.with_attached::<LinkedDesignCache, _>(|cache| {
-            cache.0.iter().find(|(k, _, _)| k == key).map(|(_, linked, source)| (linked.clone(), source.clone()))
+        && let Some(Some((linked, source, references))) = kept.with_attached::<LinkedDesignCache, _>(|cache| {
+            cache.0.iter().find(|(k, ..)| k == key).map(|(_, linked, source, references)| (linked.clone(), source.clone(), references.clone()))
         })
     {
-        return Ok((linked, source, sha));
+        return Ok((linked, source, references, sha));
     }
-    let (linked, source, _images, _failing, reads_links) =
+    let (linked, source, LinkedImages { references, .. }, _failing, reads_links) =
         design_bodies_reading(&Source::File(file.to_path_buf()), &bytes, configuration, validation, structure, joints, true)?;
     if is_cancelled() {
         return Err(EngineError::Other("cancelled".into()));
@@ -2597,14 +2609,14 @@ fn linked_bodies_read(
     // without their bodies read as it opened: those bodies are not kept ([`LinkedDesignCache`]).
     if !reads_links && let (Some(kept), Some(key)) = (kept.as_deref(), key) {
         let _ = kept.with_attached::<LinkedDesignCache, _>(|cache| {
-            cache.0.retain(|(k, _, _)| *k != key);
+            cache.0.retain(|(k, ..)| *k != key);
             if cache.0.len() >= LINKED_DESIGN_CACHE_SIZE {
                 cache.0.remove(0);
             }
-            cache.0.push((key, linked.clone(), source.clone()));
+            cache.0.push((key, linked.clone(), source.clone(), references.clone()));
         });
     }
-    Ok((linked, source, sha))
+    Ok((linked, source, references, sha))
 }
 
 /// How a command's `structure` and `flexible` say a link keeps its design: `default` for what
@@ -2913,6 +2925,7 @@ fn linked_bodies(
     // An importer's file keeps no components (Insert Design refuses `structure` for one).
     let (mut read, source, images, failing) =
         design_bodies_failing(&Source::File(file.to_path_buf()), &made.design, None, s.validation(), false, false, false)?;
+    references::refuse_lost_bodies(link, &read.1.kind, &read.5, &file.display().to_string())?;
     read.1.warnings.extend(made.notes);
     if let Some(kept) = s.doc_mut().links.get_mut(&comp).and_then(|l| l.importer.as_mut()) {
         kept.version = Some(made.version);
@@ -3347,8 +3360,11 @@ fn evaluate_parsed_design(
     // With every body refused, the link itself fails: its error names the refusals, since no
     // warnings travel with an error.
     let ((name, feature, faces, metadata, properties, meshes, _), source_tree) = session_bodies(&part, &shown, structure, joints)
+        .and_then(|read| {
+            if !lost.is_empty() && references::holds_no_body(&read.0.1.kind, &read.0.5) { Err(references::no_bodies(&shown)) } else { Ok(read) }
+        })
         .map_err(|e| if lost.is_empty() { e } else { EngineError::Other(format!("{e}; refused: {}", lost.join("; "))) })?;
-    let images = design_images(&part, &shown);
+    let images = LinkedImages { references: references::of_design(&part), ..design_images(&part, &shown) };
     // A design saved without its own linked bodies reads nested files on open, so its bodies do
     // not depend on `bytes` alone and must not short-circuit future `update_links` via `READS`.
     if let Some(file) = source.file()
@@ -3484,7 +3500,7 @@ fn design_images(part: &Session, shown: &str) -> LinkedImages {
     use cad_values::{Plane, Vec2};
     let (vals, _) = part.doc.param_values();
     let state = part.model.state();
-    let LinkedImages { mut images, mut unplaced, mut warnings } = LinkedImages::default();
+    let LinkedImages { mut images, mut unplaced, mut warnings, .. } = LinkedImages::default();
     for c in &part.doc.canvases {
         let mut image = c.clone();
         image.anchor = None;
@@ -3524,7 +3540,7 @@ fn design_images(part: &Session, shown: &str) -> LinkedImages {
         }
         images.push(LinkedImage { canvas: image, face: part.doc.linked_canvas_face(&vals, c, &state) });
     }
-    LinkedImages { images, unplaced, warnings }
+    LinkedImages { images, unplaced, warnings, references: Default::default() }
 }
 
 /// The name to read the STEP text of a design's bodies under: `shown`, unless its extension names a
@@ -3640,7 +3656,13 @@ fn session_bodies(part: &Session, shown: &str, structure: bool, joints: bool) ->
     }
     let linked = |b: &solidcraft_doc::ModelBody| source.is_empty() || owners.get(&b.name).is_some_and(|(_, primary)| *primary);
     if !world.bodies.iter().any(|b| !b.body.is_mesh() && linked(b)) {
-        return Err(EngineError::Other(format!("{shown}: the design has no solid bodies to link")));
+        // A design with no body at all is linked for its sketches and construction geometry
+        // ([`references`]), or to be modelled later, and one whose bodies are all meshes for those
+        // (#10557). One whose features fail may have solids that are not here now.
+        let meshes = world.bodies.iter().any(linked);
+        if (!meshes && !world.bodies.is_empty()) || part.model.results.iter().any(|r| r.error.is_some()) {
+            return Err(references::no_bodies(shown));
+        }
     }
     let painted = part.doc.painted_for_link(&world);
     // Package each evaluated solid body's exact B-rep record directly into native import records
@@ -5295,8 +5317,14 @@ pub(super) fn insert_design(s: &mut Session, p: &Value) -> Result<Value> {
     let (
         (design_name, mut sf, faces, metadata, properties, meshes, repair_notes),
         source_tree,
-        LinkedImages { images, warnings: image_warnings, .. },
+        LinkedImages { images, warnings: image_warnings, references: design_references, .. },
     ) = taken;
+    // A design without bodies is linked for its sketches and construction geometry; an importer
+    // that read no body out of its file gives nothing to link.
+    let no_body = references::holds_no_body(&sf.kind, &meshes);
+    if no_body && importer.is_some() {
+        return Err(references::no_bodies(&source.shown()));
+    }
     if let Some((_, notes)) = produced {
         sf.warnings.extend(notes);
     }
@@ -5383,6 +5411,7 @@ pub(super) fn insert_design(s: &mut Session, p: &Value) -> Result<Value> {
         step_names: None,
         importer: record,
         canvases: None,
+        references: None,
         tree: structure.then(solidcraft_doc::LinkTree::default),
     };
     s.doc_mut().links.insert(comp, link);
@@ -5406,6 +5435,9 @@ pub(super) fn insert_design(s: &mut Session, p: &Value) -> Result<Value> {
         hide_hidden_sources(s, id, &properties);
     } else {
         hide_hidden_source_placements(s, comp, id, &properties, &source_tree.hidden, None);
+    }
+    if no_body {
+        warnings.extend(references::bring(s, comp, &name, &design_references)?);
     }
     let on_faces = images_on_faces(&images);
     let brought = add_design_images(s, comp, &name, images)?;
@@ -5739,7 +5771,7 @@ fn waits_for_its_face(doc: &Document, comp: u64, here: ObjectId) -> bool {
 /// canvas added to the component by hand stays; a link that records none leaves every canvas as it
 /// is. Returns whether the component's images changed, with what could not be carried as it is.
 fn reconcile_design_images(s: &mut Session, comp: u64, component: &str, images: LinkedImages) -> Result<(bool, Vec<String>)> {
-    let LinkedImages { images, unplaced, warnings } = images;
+    let LinkedImages { images, unplaced, warnings, .. } = images;
     let Some(brought) = s.doc.links.get(&comp).and_then(|link| link.canvases.clone()) else {
         return Ok((false, warnings));
     };
@@ -5998,7 +6030,11 @@ fn apply_evaluated_link(
     if !on_faces.is_empty() {
         ctx.image_queue.push((comp, on_faces));
     }
+    // So do its sketches and construction geometry, for a link that brings them.
+    let (references_changed, reference_warnings) = references::follow(ctx.s, comp, &eval.images.references)?;
+    ctx.link_warnings[slot].extend(reference_warnings.into_iter().map(|said| format!("{cname}: {said}")));
     let (images_changed, image_warnings) = reconcile_design_images(ctx.s, comp, &cname, eval.images)?;
+    let images_changed = images_changed || references_changed;
     ctx.link_warnings[slot].extend(image_warnings);
     if images_changed {
         *ctx.needs_first_refresh = true;
@@ -6370,7 +6406,10 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool) -> Re
             settled_skip[slot] = true;
             continue;
         }
-        let cacheable = link.step_names.is_some() || (!link.inherited.is_empty() && link.inherited.iter().all(LinkedBodyProperties::is_recorded));
+        // What a read keeps says nothing of the design's sketches and construction geometry: a link
+        // that brings them reads the design again.
+        let cacheable = link.step_names.is_some()
+            || (link.references.is_none() && !link.inherited.is_empty() && link.inherited.iter().all(LinkedBodyProperties::is_recorded));
         // An older link may have the same bodies without a record of the source's suppressions.
         let reuse_tree = link.tree.as_ref().is_none_or(|tree| same_bytes && !tree.missing_suppressions());
         let kept_faces = s
@@ -6775,6 +6814,12 @@ fn update_links_inner(s: &mut Session, p: &Value, only_if_unchanged: bool) -> Re
                         Err(e) => Err(e.clone()),
                     })
                 };
+                let found = found.map(|found| {
+                    found.and_then(|(eval_file, eval)| {
+                        references::refuse_lost_bodies(&link, &eval.kind, &eval.meshes, &file.display().to_string()).map_err(|e| e.to_string())?;
+                        Ok((eval_file, eval))
+                    })
+                });
                 let (eval_file, eval) = match found {
                     Some(Ok((eval_file, eval))) => (eval_file, eval),
                     Some(Err(e)) if only_if_unchanged && e == SETTLE_NESTED_CHANGED => continue,
@@ -9052,9 +9097,10 @@ fn take_design(
     // Read/evaluate the candidate before changing anything. Session::execute owns the single
     // undo step and restores both the document and evaluated state on any later failure.
     let joints = !keep.flexible_in(&s.doc, comp).is_empty();
-    let ((source_name, sf, faces, metadata, properties, meshes, repair_notes), source, read) =
+    let ((source_name, sf, faces, metadata, properties, meshes, repair_notes), source, design_references, read) =
         linked_bodies_read(s, file, configuration, structure, joints)
             .map_err(|e| if is_cancelled() { EngineError::Other(format!("{cmd} cancelled")) } else { bad(cmd, e.to_string()) })?;
+    references::refuse_lost_bodies(link, &sf.kind, &meshes, &file.display().to_string()).map_err(|e| bad(cmd, e.to_string()))?;
     let source_names = sf.body_names.clone();
     let geometry_changed =
         !s.doc.feature(link.feature).is_some_and(|f| same_import_source(&f.kind, &sf.kind)) || link_meshes(s, comp, link) != meshes.as_slice();
@@ -9182,7 +9228,9 @@ fn take_design(
             ..link.clone()
         },
     );
-    if geometry_changed || faces_changed || s.model.result(link.feature).is_none_or(|r| r.error.is_some() || r.stale) {
+    let (references_changed, reference_warnings) = references::follow(s, comp, &design_references)?;
+    warnings.extend(reference_warnings);
+    if geometry_changed || faces_changed || references_changed || s.model.result(link.feature).is_none_or(|r| r.error.is_some() || r.stale) {
         s.refresh();
     }
     if let Some(error) = s.model.result(link.feature).and_then(|r| r.error.clone()) {

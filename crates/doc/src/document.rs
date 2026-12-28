@@ -8408,6 +8408,12 @@ pub struct DesignLink {
     /// a link whose design had no images when it was inserted.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::canvas::read_numbered_canvas_pairs")]
     pub canvases: Option<Vec<(ObjectId, ObjectId)>>,
+    /// The sketches and construction geometry this link brought into the component because its
+    /// design had no bodies when it was linked, as (the feature's id in the linked design, its id
+    /// here): Update Links moves these copies to where the design has them now and adds the ones
+    /// it gained (#16826). `None`: a link that brings bodies and images only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub references: Option<Vec<(u64, u64)>>,
     /// The linked design's own components, kept as components inside the linked one (a linked
     /// assembly is a subassembly here). `None`: the link keeps no structure and every body of
     /// the linked design is in the linked component itself, as in a link made before structure

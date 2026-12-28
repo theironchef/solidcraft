@@ -3391,7 +3391,7 @@ fn cube_stl(size: i32) -> String {
     s
 }
 
-/// Saves at `path` a solid `Anchor` at z -20..-15 (a link brings in no design without a solid)
+/// Saves at `path` a solid `Anchor` at z -20..-15
 /// and, given a size, a mesh cube; returns the name of the cube's body.
 fn save_mesh_part(path: &Path, size: Option<i32>) -> Option<String> {
     let mut src = Session::default();

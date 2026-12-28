@@ -1040,7 +1040,8 @@ pub fn native_records_import_feature(design_name: &str, bodies: &[solidcraft_ker
     let _span = solidcraft_profile::span("import", "native_records_import_feature");
     let (records, imp) = solidcraft_kernel::records_from_bodies(design_name, bodies)?;
     design::check_step_importable_bytes(solidcraft_kernel::records_digest(&records)?.bytes)?;
-    if imp.bodies.is_empty() {
+    // No bodies given is a design of sketches alone (#16826), not a failed import.
+    if imp.bodies.is_empty() && !bodies.is_empty() {
         return Err(IoError::Invalid(format!("{file}: no bodies could be made of this file")));
     }
     let stem = std::path::Path::new(file)

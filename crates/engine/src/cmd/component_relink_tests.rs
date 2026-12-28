@@ -7363,3 +7363,194 @@ fn made(s: &Session, reply: &Value) -> Vec<String> {
     let id = reply["feature"].as_u64().unwrap();
     s.model.state().bodies.iter().filter(|b| b.feature == id).map(|b| b.name.clone()).collect()
 }
+
+/// Saves a frame at `path`: no bodies, only a `length` by 30 mm rectangle with one side drawn as
+/// construction, on a plane 5 mm up inside component `Rails` placed 100 mm along x, and in the
+/// design itself a plane, an axis and a point.
+fn save_frame(path: &Path) {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name": "length", "expression": "40 mm"}));
+    run(&mut s, "construct.plane.offset", json!({"base": "XY", "offset": 25, "name": "Shelf"}));
+    run(&mut s, "construct.axis.two_points", json!({"a": {"point": [0, 7, 0]}, "b": {"point": [0, 7, 50]}, "name": "Post"}));
+    run(&mut s, "construct.point.vertex", json!({"point": {"point": [1, 2, 3]}, "name": "Corner"}));
+    let rails = run(&mut s, "component.create", json!({"name": "Rails", "parent": "root", "activate": true}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 5, "name": "Outline"}));
+    let drawn = run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 30]}));
+    let side = drawn["curves"][0].as_str().unwrap().to_string();
+    run(&mut s, "sketch.dimension", json!({"entities": [side], "value": "length"}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    let placed = rails["occurrence"].as_u64().unwrap();
+    run(&mut s, "occurrence.ground", json!({"occurrence": placed, "grounded": false}));
+    run(&mut s, "occurrence.move", json!({"occurrence": placed, "translate": [100, 0, 0], "capture": true}));
+    assert!(s.model.state().bodies.is_empty());
+    run(&mut s, "file.save", json!({"path": path}));
+}
+
+/// The id of the one feature of `s` called `name`.
+fn named(s: &Session, name: &str) -> u64 {
+    let found: Vec<u64> = s.doc.features.iter().filter(|f| f.name == name).map(|f| f.id).collect();
+    assert_eq!(found.len(), 1, "{name}: {found:?}");
+    found[0]
+}
+
+/// The box of the only body, to 1e-6 mm.
+fn only_box(s: &mut Session) -> Vec<f64> {
+    let boxes = named_boxes(s);
+    assert_eq!(boxes.len(), 1, "{boxes:?}");
+    boxes[0].1.clone()
+}
+
+/// #16826: a design that holds only sketches and construction geometry is a frame other designs
+/// build on. Insert Design refused it: it has no body to link.
+#[test]
+fn a_design_without_bodies_is_inserted_for_its_sketches_and_construction_geometry() {
+    let dir = folder("frame");
+    let frame = dir.join("frame.sc");
+    save_frame(&frame);
+    let mut s = Session::default();
+    let inserted = run(&mut s, "component.insert_design", json!({"path": frame, "translate": [0, 0, 10]}));
+    let comp = inserted["component"].as_u64().unwrap();
+    assert_eq!((&inserted["bodies"], &inserted["warnings"]), (&json!([]), &json!([])), "{inserted}");
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results.iter().filter_map(|r| r.error.clone()).collect::<Vec<_>>());
+    for name in ["Shelf", "Post", "Corner", "Outline"] {
+        assert_eq!(s.doc.feature(named(&s, name)).unwrap().component, comp, "{name}");
+    }
+    // The rectangle, 40 by 30, is where the frame shows it: 100 mm along x and 5 mm up, and 10 mm
+    // more by the placement. A plate extruded from it 4 mm up, in the design itself.
+    run(&mut s, "solid.extrude", json!({"sketch": "Outline", "distance": 4, "body_name": "Plate"}));
+    let near = |a: &[f64], b: [f64; 6]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+    let plate = only_box(&mut s);
+    assert!(near(&plate, [100.0, 0.0, 15.0, 140.0, 30.0, 19.0]), "{plate:?}");
+    let world = s.world_state().unwrap();
+    let shelf = named(&s, "Shelf");
+    let at = world.construct.iter().find(|c| c.feature == shelf).unwrap();
+    assert!(matches!(&at.geom, solidcraft_doc::construct::ConstructGeom::Plane(p) if (p.origin.z - 35.0).abs() < 1e-9), "{at:?}");
+
+    // Saved and opened again, also without linked bodies, it is the same design.
+    for linked_bodies in [true, false] {
+        let file = dir.join(format!("assembly-{linked_bodies}.sc"));
+        run(&mut s, "file.save", json!({"path": file, "linked_bodies": linked_bodies}));
+        let mut opened = Session::default();
+        run(&mut opened, "doc.open", json!({"path": file}));
+        assert!(opened.model.results.iter().all(|r| r.error.is_none()));
+        assert_eq!(only_box(&mut opened), plate, "linked_bodies {linked_bodies}");
+        assert_eq!(opened.doc.links[&comp].references, s.doc.links[&comp].references);
+    }
+
+    // The frame gets longer, gains a sketch and loses its point: the plate follows, the sketch
+    // comes in, and the point stays, named.
+    let same = run(&mut s, "component.update_links", json!({}));
+    assert_eq!(same["warnings"], json!([]), "{same}");
+    let outline = named(&s, "Outline");
+    let mut source = Session::default();
+    run(&mut source, "doc.open", json!({"path": frame}));
+    run(&mut source, "parameters.change", json!({"name": "length", "expression": "55 mm"}));
+    run(&mut source, "sketch.create", json!({"plane": "XZ", "name": "Side"}));
+    run(&mut source, "sketch.line", json!({"points": [[0, 0], [0, 20]]}));
+    run(&mut source, "sketch.finish", json!({}));
+    let corner = named(&source, "Corner");
+    run(&mut source, "timeline.delete", json!({"feature": corner}));
+    run(&mut source, "file.save", json!({"path": frame}));
+    let updated = run(&mut s, "component.update_links", json!({}));
+    assert!(updated["warnings"].to_string().contains("no longer has Corner"), "{updated}");
+    let longer = only_box(&mut s);
+    assert!(near(&longer, [100.0, 0.0, 15.0, 155.0, 30.0, 19.0]), "{longer:?}");
+    assert_eq!(named(&s, "Outline"), outline, "the same sketch, moved");
+    assert_eq!(s.doc.feature(named(&s, "Side")).unwrap().component, comp);
+    assert!(named(&s, "Corner") > 0);
+
+    // Break Link leaves the copies, and what was built on them.
+    let broken = run(&mut s, "component.break_link", json!({"component": comp}));
+    assert!(broken["notices"].to_string().contains("fixed copies"), "{broken}");
+    assert!(s.doc.links.is_empty());
+    assert_eq!(only_box(&mut s), longer);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #10557: a design whose only body is a mesh is linked for it, as a mesh beside a solid is.
+/// Insert Design refused it: it has no solid body.
+#[test]
+fn a_design_with_only_a_mesh_is_inserted_and_followed() {
+    let dir = folder("only-a-mesh");
+    let (scan, stl) = (dir.join("scan.sc"), dir.join("Chip.stl"));
+    std::fs::write(&stl, super::tests::tetra_stl()).unwrap();
+    let mut source = Session::default();
+    run(&mut source, "file.insert_mesh", json!({"path": stl}));
+    run(&mut source, "file.save", json!({"path": scan}));
+    // The chip is a tetrahedron with 10 mm legs: 1000 / 6 mm³.
+    let chip = 1000.0 / 6.0;
+    let mut s = Session::default();
+    let inserted = run(&mut s, "component.insert_design", json!({"path": scan}));
+    let comp = inserted["component"].as_u64().unwrap();
+    assert_eq!(inserted["warnings"], json!([]), "{inserted}");
+    assert!((volume(&mut s) - chip).abs() < 1e-5, "{}", volume(&mut s));
+    assert!(s.model.state().bodies.iter().all(|b| b.body.is_mesh()));
+    assert_eq!(s.doc.links[&comp].references, None, "a link that brings bodies brings only those");
+
+    // Saved without its linked bodies and opened again, the mesh is read from the scan.
+    let file = dir.join("assembly.sc");
+    run(&mut s, "file.save", json!({"path": file, "linked_bodies": false}));
+    let mut opened = Session::default();
+    assert_eq!(run(&mut opened, "doc.open", json!({"path": file}))["errors"], 0);
+    assert!((volume(&mut opened) - chip).abs() < 1e-5, "{}", volume(&mut opened));
+
+    // The scan gains a solid of 24 mm³, then has the solid alone: the link follows both times.
+    let mesh = source.model.state().bodies[0].name.clone();
+    run(&mut source, "solid.box", json!({"length": 2, "width": 3, "height": 4, "corner": [50, 0, 0]}));
+    run(&mut source, "file.save", json!({}));
+    run(&mut s, "component.update_links", json!({}));
+    assert!((volume(&mut s) - chip - 24.0).abs() < 1e-5, "{}", volume(&mut s));
+    run(&mut source, "solid.remove", json!({"bodies": [mesh]}));
+    run(&mut source, "file.save", json!({}));
+    run(&mut s, "component.update_links", json!({}));
+    assert!((volume(&mut s) - 24.0).abs() < 1e-5, "{}", volume(&mut s));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #16826: only a link made for a design without bodies takes a design without bodies. One made
+/// for a part keeps the part when the file no longer has it, on Update Links and on Relink Source.
+#[test]
+fn a_link_keeps_its_bodies_when_its_design_has_none_any_more() {
+    let dir = folder("lost-bodies");
+    let (plate, frame) = (dir.join("plate.sc"), dir.join("frame.sc"));
+    part(&plate, 3);
+    save_frame(&frame);
+    let mut s = Session::default();
+    let comp = run(&mut s, "component.insert_design", json!({"path": plate}))["component"].as_u64().unwrap();
+    let before = named_boxes(&mut s);
+    std::fs::copy(&frame, &plate).unwrap();
+    for (command, params) in [("component.update_links", json!({"component": comp})), ("component.relink", json!({"component": comp, "path": frame}))]
+    {
+        let err = s.execute(command, &params).unwrap_err().to_string();
+        assert!(err.contains("the design has no solid bodies to link"), "{command}: {err}");
+        assert_eq!(named_boxes(&mut s), before, "{command}");
+    }
+    // The other way round a frame's link takes the bodies its design has now.
+    part(&plate, 3);
+    let mut s = Session::default();
+    let comp = run(&mut s, "component.insert_design", json!({"path": frame}))["component"].as_u64().unwrap();
+    run(&mut s, "component.relink", json!({"component": comp, "path": plate}));
+    assert_eq!(named_boxes(&mut s).iter().map(|b| b.1.clone()).collect::<Vec<_>>(), before.iter().map(|b| b.1.clone()).collect::<Vec<_>>());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// #16826: Extract to File on a component just made, to model a new part in a file of its own.
+#[test]
+fn an_empty_component_is_extracted_to_a_file_and_takes_what_is_modelled_there() {
+    let dir = folder("empty-component");
+    let file = dir.join("new-part.sc");
+    let mut s = Session::default();
+    run(&mut s, "file.save", json!({"path": dir.join("assembly.sc")}));
+    let comp = run(&mut s, "component.create", json!({"name": "New part", "parent": "root", "activate": false}))["component"].as_u64().unwrap();
+    run(&mut s, "component.extract", json!({"component": comp, "path": file}));
+    assert!(s.doc.links.contains_key(&comp) && s.model.state().bodies.is_empty());
+    let mut source = Session::default();
+    run(&mut source, "doc.open", json!({"path": file}));
+    run(&mut source, "solid.box", json!({"length": 10, "width": 20, "height": 30, "corner": [0,0,0]}));
+    run(&mut source, "file.save", json!({"path": file}));
+    run(&mut s, "component.update_links", json!({}));
+    let made = only_box(&mut s);
+    assert!(made.iter().zip([0.0, 0.0, 0.0, 10.0, 20.0, 30.0]).all(|(a, b)| (a - b).abs() < 1e-6), "{made:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
