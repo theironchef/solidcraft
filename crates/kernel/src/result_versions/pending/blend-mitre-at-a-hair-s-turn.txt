@@ -1,0 +1,1 @@
+blend: rounds that meet a hair off tangent are mitred at more sizes (tangency-labs/solidcraft#42116)

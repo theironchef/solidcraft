@@ -2992,6 +2992,102 @@ fn blends_turn_round_a_shallow_sharp_corner() {
     }
 }
 
+/// A plate `high` whose outline is a rectangle `size` with its corners rounded by arcs through
+/// written points, the outline turned by `turn`: `corner` of each arc's middle is how far it stands
+/// from both sides. With the arc's ends `radius` along the sides, it meets them at the slight turn
+/// the rounding of those numbers leaves. Gives the plate, its top edges, and their length.
+fn plate_with_written_corners(
+    [w, d]: [f64; 2],
+    [radius, corner]: [f64; 2],
+    high: f64,
+    turn: f64,
+) -> (Body, Vec<usize>, f64) {
+    let (cos, sin) = (det::cos(turn), det::sin(turn));
+    let put = |x: f64, y: f64| [x * cos - y * sin, x * sin + y * cos, 0.0];
+    // the arc's bulge off its chord gives its radius and its half angle
+    let half_chord = radius / std::f64::consts::SQRT_2;
+    let bulge = (radius / 2.0 - corner) * std::f64::consts::SQRT_2;
+    let r = (half_chord * half_chord + bulge * bulge) / (2.0 * bulge);
+    let half = 2.0 * det::atan2(bulge, half_chord);
+    // the centre, as far from both sides
+    let inset = radius / 2.0 + (r - bulge) / std::f64::consts::SQRT_2;
+    let corners = [
+        ([w - inset, inset], -PI / 4.0),
+        ([w - inset, d - inset], PI / 4.0),
+        ([inset, d - inset], 3.0 * PI / 4.0),
+        ([inset, inset], 5.0 * PI / 4.0),
+    ];
+    let on = |[x, y]: [f64; 2], a: f64| [x + r * det::cos(a), y + r * det::sin(a)];
+    let (mut outline, mut middles) = (Vec::new(), Vec::new());
+    for (i, &(centre, middle)) in corners.iter().enumerate() {
+        let (before, was) = corners[(i + 3) % 4];
+        let from = on(before, was + half);
+        let to = on(centre, middle - half);
+        outline.push(Curve::Line {
+            start: put(from[0], from[1]),
+            end: put(to[0], to[1]),
+        });
+        middles.push([(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0]);
+        outline.push(Curve::Arc {
+            center: put(centre[0], centre[1]),
+            axis: [0.0, 0.0, 1.0],
+            reference: [cos, sin, 0.0],
+            radius: r,
+            start: middle - half,
+            end: middle + half,
+        });
+        middles.push(on(centre, middle));
+    }
+    let up = [0.0, 0.0, 1.0];
+    let b = extrude(&outline, up, high, 0.0, DraftCorner::default(), true).unwrap();
+    let top = middles
+        .iter()
+        .map(|&[x, y]| {
+            let [x, y, _] = put(x, y);
+            edge_at(&b, [x, y, high])
+        })
+        .collect();
+    let length = 2.0 * (w + d) - 8.0 * radius + 8.0 * half * r;
+    (b, top, length)
+}
+
+/// tangency-labs/solidcraft#42116: the whole top edge of a plate whose corner arcs are written to
+/// four decimals, so that they meet the sides 0.0037 degrees off tangent. The mitres there were
+/// refused at most sizes and turns of the plate, as their solve's rounding, which grows with one
+/// over the turn, passed the bound it had to settle under. On the larger plate the turn is 4e-5
+/// degrees, which was read as none.
+///
+/// The round takes its section `(1 - pi/4) r^2` along the edge's length, less, for the full turn
+/// round the outline, `2 pi` times the section's first moment `(5/6 - pi/4) r^3`.
+#[test]
+fn a_plate_s_top_edge_with_corner_arcs_a_hair_off_tangent_is_rounded() {
+    all_fixes();
+    // the middle of an exact quarter circle stands `radius (1 - 1 / sqrt 2)` from both sides
+    let exact = 1.0 - 1.0 / std::f64::consts::SQRT_2;
+    let small = ([47.5936, 14.8055], [2.5738, 0.7538], 4.615);
+    let large = ([400.0, 300.0], [60.0, 60.0 * exact + 1.1e-5], 60.0);
+    for ((size, corner, high), radii) in [(small, [0.3769, 1.0, 2.0]), (large, [40.0, 45.0, 50.0])]
+    {
+        for turn in [0.0, 0.3, 1.1] {
+            for r in radii {
+                let (b, top, length) = plate_with_written_corners(size, corner, high, turn);
+                let before = volume(&b);
+                blend(&b, Blend::Round, &top, &[r], &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("{size:?} turned {turn}, round {r}: {e:?}"));
+                assert!(b.check(CheckLevel::All).unwrap().is_valid());
+                assert_eq!(b.counts().unwrap()[0], 18);
+                let want = (1.0 - PI / 4.0) * r * r * length
+                    - 2.0 * PI * (5.0 / 6.0 - PI / 4.0) * r * r * r;
+                let off = before - volume(&b);
+                assert!(
+                    rel(off, want) < 1e-7,
+                    "{size:?} turned {turn}, round {r}: {off} off, want {want}"
+                );
+            }
+        }
+    }
+}
+
 /// A round or a chamfer of an upright inside corner of a plate adds material, so the blend carries
 /// the plate's top and bottom on past the corner (tangency-labs/solidcore#3771). Each end face is
 /// still the plate's own plane and keeps the plate's tolerance, 1e-5, also where two corners
