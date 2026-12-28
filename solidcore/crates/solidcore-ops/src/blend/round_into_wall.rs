@@ -60,6 +60,9 @@
 //! so a blend that built then is not refused because of them.
 
 //!
+//! (tangency-labs/solidcraft#24765) A round of a varying radius refused beside a wall is built the
+//! same way ([`blend_varying_into_walls`]), the walls planned at its law's largest radius.
+//!
 //! A wall standing on a sphere is planned apart ([`plan_on_spheres`]) and has no column: its
 //! solid (the part within a box round its foot, less the ball) is cut from the part, and carried
 //! on by moving its faces on the sphere into the ball ([`crate::offset::offset_faces`]).
@@ -85,6 +88,16 @@ use crate::{Body, BooleanOp, Error, Result, RoomReason};
 /// The attribute id of the faces the blends made ([`IntoWallMade`]), carried through the join
 /// that gives the walls back; below [`super::past_opening`]'s.
 const INTO_WALL_MADE_ID: u64 = ids::USER_1 - 9;
+
+/// The attribute id of the faces a variable round finds ([`Kept`]); below
+/// `end_past_bend`'s.
+const INTO_WALL_KEPT_ID: u64 = ids::USER_1 - 14;
+
+/// The mark of [`INTO_WALL_KEPT_ID`].
+#[derive(Debug, Clone, PartialEq)]
+struct Kept;
+
+impl AttributeHandlers for Kept {}
 
 /// What [`blend_into_walls`] made of a blend the kernel plans.
 pub(super) enum IntoWalls {
@@ -401,6 +414,62 @@ fn find_again(
     })?
 }
 
+/// The variable round `varying` on the one edge of `on` at `at`, in place, its faces marked as
+/// [`blend_edges`] marks a blend's: those that carry no mark every face had before it.
+fn vary(
+    on: &Body,
+    at: &[usize],
+    blend: usize,
+    varying: &Varying<'_>,
+    tolerance: f64,
+) -> Result<Through> {
+    let &[at] = at else {
+        return Ok(Through::Refused);
+    };
+    if !runs_as(on, at, &varying.along, tolerance)? {
+        return Ok(Through::Refused);
+    }
+    with_body("blend_into_walls", on, |_, b| {
+        for f in b.face_list().to_vec() {
+            b.add_attribute(
+                EntityRef::Face(f),
+                Attribute::application(INTO_WALL_KEPT_ID, Behavior::Copy, Kept),
+            )?;
+        }
+        Ok(Ok::<_, Error>(()))
+    })??;
+    match (varying.round)(on, at, varying.start) {
+        Ok(()) => {}
+        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
+        Err(_) => return Ok(Through::Refused),
+    }
+    with_body("blend_into_walls", on, |_, b| {
+        for f in b.face_list().to_vec() {
+            let kept: Vec<AttributeHandle> = b
+                .entity_attributes(EntityRef::Face(f))
+                .iter()
+                .filter(|(_, a)| a.attribute_id() == INTO_WALL_KEPT_ID)
+                .map(|&(h, _)| h)
+                .collect();
+            if kept.is_empty() {
+                b.add_attribute(
+                    EntityRef::Face(f),
+                    Attribute::application(
+                        INTO_WALL_MADE_ID,
+                        Behavior::Copy,
+                        IntoWallMade { blend },
+                    ),
+                )?;
+            }
+            for h in kept {
+                b.remove_attribute(EntityRef::Face(f), h)?;
+            }
+        }
+        Ok(Ok::<_, Error>(()))
+    })??;
+    Ok(Through::Made)
+}
+
 /// The blend of `steps` on the edges of `on` at `at`, in place, as [`blend_through`] says.
 fn blend_edges(on: &Body, at: &[usize], blend: usize, steps: Steps<'_>) -> Result<Through> {
     let Steps {
@@ -410,6 +479,9 @@ fn blend_edges(on: &Body, at: &[usize], blend: usize, steps: Steps<'_>) -> Resul
         split,
         ..
     } = steps;
+    if let Some(varying) = steps.varying {
+        return vary(on, at, blend, varying, steps.tolerance);
+    }
     let sizes = vec![size; at.len()];
     let blended = match blend_impl_in(
         on,
@@ -491,6 +563,96 @@ pub(super) fn blend_into_walls(
     square_only: bool,
     pieces: Pieces<'_>,
 ) -> Result<Option<IntoWalls>> {
+    into_walls(
+        body,
+        order,
+        kind,
+        edges,
+        each,
+        options,
+        no_room,
+        split,
+        square_runs,
+        square_only,
+        pieces,
+        None,
+    )
+}
+
+/// (tangency-labs/solidcraft#24765) [`blend_into_walls`] of a round of a varying radius on the edge
+/// at `edge`, refused beside a wall: `varying` builds it on the part without the walls, planned at
+/// the largest radius of its law, `most`. `start`: where its law starts on `body`. `None`, `body`
+/// untouched, where it is not built.
+///
+/// The law is read along the edge, so it is built only where the cut that takes the walls away
+/// leaves the edge as it was, or its pieces join to it again. The step a wall's foot left open
+/// makes is of two blends on two edges, and one law is not shared out between them.
+///
+/// # Errors
+/// As [`blend_into_walls`]'s.
+pub(super) fn blend_varying_into_walls(
+    body: &Body,
+    order: Option<&crate::Order>,
+    edge: usize,
+    most: f64,
+    contract: crate::Contract,
+    start: &dyn Fn(&Body) -> Result<Option<[f64; 3]>>,
+    round: &VariableRound<'_>,
+) -> Result<Option<()>> {
+    let along = with_body("blend_into_walls", body, |k, b| {
+        let list = order.map_or_else(|| b.edge_list(), |o| o.edges.as_slice());
+        let at = list
+            .get(edge)
+            .and_then(|e| b.edge_list().iter().position(|n| n == e));
+        let mut samples = edge_samples(k, b)?;
+        Ok(Ok::<_, Error>(
+            at.filter(|&i| i < samples.len())
+                .map(|i| samples.swap_remove(i)),
+        ))
+    })??;
+    let (Some(along), Some(start)) = (along, start(body)?) else {
+        return Ok(None);
+    };
+    let varying = Varying {
+        round,
+        start,
+        along,
+    };
+    let made = into_walls(
+        body,
+        order,
+        Blend::Round,
+        &[edge],
+        &[most],
+        BlendOptions {
+            contract,
+            ..BlendOptions::default()
+        },
+        false,
+        SplitEnds::No,
+        false,
+        false,
+        Pieces::All,
+        Some(&varying),
+    )?;
+    Ok(matches!(made, Some(IntoWalls::Made(_))).then_some(()))
+}
+
+/// [`blend_into_walls`], of a varying radius with `varying`.
+fn into_walls(
+    body: &Body,
+    order: Option<&crate::Order>,
+    kind: Blend,
+    edges: &[usize],
+    each: &[f64],
+    options: BlendOptions,
+    no_room: bool,
+    split: SplitEnds,
+    square_runs: bool,
+    square_only: bool,
+    pieces: Pieces<'_>,
+    varying: Option<&Varying<'_>>,
+) -> Result<Option<IntoWalls>> {
     let Some(&size) = each.first() else {
         return Ok(None);
     };
@@ -564,6 +726,10 @@ pub(super) fn blend_into_walls(
         // and, where a wall's foot is left open, every other picked edge next, on what
         // those left. `None` where no order builds them all
         let order = turns(b, &picked, &columns)?;
+        // (#24765) one law is not shared out between a step's two blends
+        if varying.is_some() && order.as_ref().is_none_or(|o| !o.second.is_empty()) {
+            return Ok(Ok(None));
+        }
         let mut mids = Vec::with_capacity(picked.len());
         for &e in &picked {
             match edge_point(k, b, e)? {
@@ -624,6 +790,8 @@ pub(super) fn blend_into_walls(
         split,
         square_only,
         pieces,
+        varying,
+        tolerance: 0.0,
     };
     // (#36232) with walls on a sphere alone the flat faces' columns are not tried
     if let Some(order) = order.as_ref().filter(|_| !columns.is_empty()) {
@@ -841,6 +1009,38 @@ struct Steps<'a> {
     square_only: bool,
     /// Which edges are blended where the cut parts a picked one.
     pieces: Pieces<'a>,
+    /// A round of a varying radius, built by this in place of [`blend_impl_in`].
+    varying: Option<&'a Varying<'a>>,
+    /// Within which an edge is found again on another body ([`build`] sets it).
+    tolerance: f64,
+}
+
+/// The variable round of [`blend_varying_into_walls`] on one edge of a body, by index in its edge
+/// list, its law starting at the edge's end nearest the point given; in place.
+pub(super) type VariableRound<'a> = dyn Fn(&Body, usize, [f64; 3]) -> Result<()> + 'a;
+
+/// A [`VariableRound`] and the edge it is asked for.
+struct Varying<'a> {
+    round: &'a VariableRound<'a>,
+    /// Where its law starts.
+    start: [f64; 3],
+    /// Points along the edge ([`edge_samples`]).
+    along: Vec<Vec3>,
+}
+
+/// Where the picked edge runs, by [`edge_samples`]: a radius law is read along its edge, so the
+/// edge found on the part without the walls must run as the picked one does, from the same start.
+fn runs_as(on: &Body, at: usize, samples: &[Vec3], tolerance: f64) -> Result<bool> {
+    let found = with_body("blend_into_walls", on, |k, b| {
+        Ok(Ok::<_, Error>(edge_samples(k, b)?))
+    })??;
+    Ok(found.get(at).is_some_and(|f| {
+        !f.is_empty()
+            && f.len() == samples.len()
+            && f.iter()
+                .zip(samples)
+                .all(|(&p, &q)| solidcore::blend::round_into_wall::is_an_end(p, &[q], tolerance))
+    }))
 }
 
 /// What [`build`] made of the planned columns.
@@ -1102,6 +1302,7 @@ fn build(
             judge: None,
             ..options
         },
+        tolerance,
         ..steps
     };
     for (blend, set) in first.iter().enumerate() {

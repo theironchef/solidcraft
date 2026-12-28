@@ -41231,7 +41231,7 @@ mod round_into_wall {
     use super::*;
     use solidcore_ops::blend::{blend, blend_with, Blend, BlendOptions, Corners};
     use solidcore_ops::boolean::boolean;
-    use solidcore_ops::{make_cylinder, make_sphere, BooleanOp, CheckLevel};
+    use solidcore_ops::{make_cylinder, make_sphere, make_torus, BooleanOp, CheckLevel};
 
     /// The disc's radius (5 thick, z 0 to 5) and the boss's (3 tall, under the disc).
     const DISC: f64 = 10.0;
@@ -41290,6 +41290,85 @@ mod round_into_wall {
     /// An equal chamfer's section at the rim: the right triangle of legs `d` in the corner.
     fn chamfer_section(d: f64) -> impl Fn(f64) -> (f64, f64, f64) {
         move |t: f64| (DISC - d * t, d, d * (1.0 - t))
+    }
+
+    /// The edge of the part `feet` stand on (`plain`) through `at`, rounded with radii that go from
+    /// `r0` at its ends to `r1` in its middle, from `start`: refused with the feet before, though
+    /// a round of one radius runs past them (tangency-labs/solidcraft#24765). The feet keep the
+    /// part's material over them and the round is the plain part's elsewhere, so it takes off what
+    /// it does there less what lies in the feet carried on up.
+    fn varying_round_stops_on(
+        plain: &Body,
+        feet: Vec<(Body, Body)>,
+        at: [f64; 3],
+        start: [f64; 3],
+        [r0, r1]: [f64; 2],
+    ) {
+        let (knots, radii) = ([0.0, 0.0, 0.5, 1.0, 1.0], [r0, r1, r0]);
+        let rounded = |b: &Body| {
+            fillet_variable_from(b, edge_at(b, at), start, 1, &knots, &radii)
+                .unwrap_or_else(|e| panic!("{r0} to {r1}: {e:?}"));
+            let report = b.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "{r0} to {r1}: {report}");
+        };
+        let (mut part, mut over) = (plain.copy().unwrap(), None);
+        for (foot, up) in feet {
+            part = boolean(part, foot, BooleanOp::Union).unwrap().unwrap();
+            over = Some(match over {
+                None => up,
+                Some(all) => boolean(all, up, BooleanOp::Union).unwrap().unwrap(),
+            });
+        }
+        let round = plain.copy().unwrap();
+        rounded(&round);
+        let off = boolean(plain.copy().unwrap(), round, BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let kept = boolean(off.copy().unwrap(), over.unwrap(), BooleanOp::Intersect)
+            .unwrap()
+            .unwrap();
+        let expect = volume(&off) - volume(&kept);
+        let before = volume(&part);
+        rounded(&part);
+        let took = before - volume(&part);
+        assert!(
+            volume(&kept) > 1e-4 * expect && rel(took, expect) < 1e-6,
+            "{r0} to {r1}: takes {took}, not {expect}"
+        );
+    }
+
+    /// The disc's bottom rim, where the boss's foot touches it (at the point where the law starts
+    /// and ends) and where it stands 0.4 off it, nearer than the round's edge on the bottom.
+    #[test]
+    fn a_varying_round_of_a_rim_stops_on_the_boss_beside_it() {
+        for (off, radii) in [(5.0, [1.0, 2.0]), (4.6, [1.0, 2.0]), (4.6, [1.5, 0.75])] {
+            let disc = make_cylinder([0.0; 3], DISC, 5.0).unwrap();
+            let foot = |z: f64, h: f64| make_cylinder([off, 0.0, z], BOSS, h).unwrap();
+            let feet = vec![(foot(-3.0, 3.0), foot(0.0, 5.0))];
+            varying_round_stops_on(&disc, feet, [-DISC, 0.0, 0.0], [DISC, 0.0, 0.0], radii);
+        }
+    }
+
+    /// The outer rim of half a ring (a torus 30 and 8 cut at z = 0), as the issue's parts have it:
+    /// two square pads side by side on the cut face, 0.64 inside the rim.
+    #[test]
+    fn a_varying_round_of_a_half_rings_rim_stops_on_two_pads() {
+        let torus = make_torus([0.0; 3], 30.0, 8.0).unwrap();
+        let below = make_box([-40.0, -40.0, -10.0], [80.0, 80.0, 10.0]).unwrap();
+        let ring = boolean(torus, below, BooleanOp::Subtract).unwrap().unwrap();
+        let pad = |y: f64, z: f64| make_box([35.44, y, z], [1.92, 1.92, 1.92]).unwrap();
+        let feet = [-1.92, 0.0].map(|y| (pad(y, -1.92), pad(y, 0.0)));
+        let (at, start) = ([-38.0, 0.0, 0.0], [38.0, 0.0, 0.0]);
+        varying_round_stops_on(&ring, feet.into(), at, start, [1.12, 2.24]);
+    }
+
+    /// The straight edge of a block, a post standing 0.5 from it.
+    #[test]
+    fn a_varying_round_of_a_straight_edge_stops_on_the_post_beside_it() {
+        let block = make_box([0.0; 3], [30.0, 20.0, 8.0]).unwrap();
+        let post = |z: f64, h: f64| make_cylinder([12.0, 3.5, z], 3.0, h).unwrap();
+        let feet = vec![(post(-4.0, 4.0), post(0.0, 8.0))];
+        varying_round_stops_on(&block, feet, [15.0, 0.0, 0.0], [0.0; 3], [1.0, 2.0]);
     }
 
     /// The blend of the disc's bottom rim on [`boss_under_disc`] at `off`: built, valid, one

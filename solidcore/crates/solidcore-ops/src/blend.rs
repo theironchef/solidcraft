@@ -15354,7 +15354,7 @@ pub fn fillet_variable_with(
     radii: &[f64],
     contract: Contract,
 ) -> Result<()> {
-    fillet_variable_impl(
+    variable_round(
         body,
         None,
         edge,
@@ -15415,7 +15415,7 @@ pub fn fillet_variable_ordered_with(
     radii: &[f64],
     contract: Contract,
 ) -> Result<()> {
-    fillet_variable_impl(
+    variable_round(
         body,
         Some(order),
         edge,
@@ -15460,7 +15460,7 @@ pub fn fillet_variable_from_with(
     radii: &[f64],
     contract: Contract,
 ) -> Result<()> {
-    fillet_variable_impl(
+    variable_round(
         body,
         None,
         edge,
@@ -15487,7 +15487,7 @@ pub fn fillet_variable_from_section(
     radii: &[f64],
     section: RoundSection,
 ) -> Result<()> {
-    fillet_variable_impl(
+    variable_round(
         body,
         None,
         edge,
@@ -15498,6 +15498,73 @@ pub fn fillet_variable_from_section(
         Contract::Closed,
         section,
     )
+}
+
+/// The round of [`fillet_variable`], and where it is refused for want of room beside its edge or at
+/// a corner, once more on the part without the walls standing on the flat faces beside the edge,
+/// the walls given back after it: as a round of one radius runs past them
+/// (tangency-labs/solidcraft#24765). The first refusal stands where that does not build.
+#[allow(clippy::too_many_arguments)] // the plain call's, the contract and the section
+fn variable_round(
+    body: &Body,
+    order: Option<&crate::Order>,
+    edge: usize,
+    start: VariableStart,
+    degree: usize,
+    knots: &[f64],
+    radii: &[f64],
+    contract: Contract,
+    section: RoundSection,
+) -> Result<()> {
+    let round = |on: &Body, order: Option<&crate::Order>, edge: usize, start: VariableStart| {
+        fillet_variable_impl(
+            on, order, edge, start, degree, knots, radii, contract, section,
+        )
+    };
+    let refused = match round(body, order, edge, start) {
+        Err(
+            e @ (Error::FaceClosesToPoint { .. }
+            | Error::NoRoom
+            | Error::TooLarge { .. }
+            | Error::LawCornerWhereItCloses { .. }
+            | Error::BlendFailed { .. }),
+        ) => e,
+        made => return made,
+    };
+    let (note, failure) = (crate::session::note(), crate::session::failed_so_far());
+    let most = radii.iter().copied().fold(0.0_f64, f64::max);
+    match crate::attempts::run_opt("ops.fillet_variable.past_walls", || {
+        round_into_wall::blend_varying_into_walls(
+            body,
+            order,
+            edge,
+            most,
+            contract,
+            &|from| variable_start(from, start),
+            &|on, edge, start| round(on, None, edge, VariableStart::Point(start)),
+        )
+    }) {
+        Ok(Some(())) => Ok(()),
+        Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => Err(e),
+        Ok(None) | Err(_) => {
+            crate::session::note_back(note);
+            crate::session::failure_back(failure);
+            Err(refused)
+        }
+    }
+}
+
+/// Where a law that starts at `start` of `body` starts; `None` for a vertex it does not have.
+fn variable_start(body: &Body, start: VariableStart) -> Result<Option<[f64; 3]>> {
+    match start {
+        VariableStart::Point(p) => Ok(Some(p)),
+        VariableStart::Vertex(at) => with_body("fillet_variable", body, |_, b| {
+            Ok(Ok::<_, Error>(match b.vertex_list().get(at) {
+                Some(&v) => Some(b.vertex(v)?.point.to_array()),
+                None => None,
+            }))
+        })?,
+    }
 }
 
 /// The edges of `body` at native edge-list indices `edges`, one tangent chain, rounded in one

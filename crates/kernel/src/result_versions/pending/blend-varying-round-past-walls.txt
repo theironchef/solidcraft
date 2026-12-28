@@ -1,0 +1,1 @@
+blend: a round of a varying radius refused beside a wall standing on its face runs past that wall, as a round of one radius does (#24765)
