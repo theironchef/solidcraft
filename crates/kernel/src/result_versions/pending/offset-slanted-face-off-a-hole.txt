@@ -1,0 +1,1 @@
+offset: a slanted flat face beside a hole that cuts the edge between it and an end face moves until the hole no longer reaches it, with the hole filled first and drilled again, instead of being refused (#42121)
