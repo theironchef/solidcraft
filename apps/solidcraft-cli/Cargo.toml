@@ -85,6 +85,11 @@ serde_json = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 signal-hook = { workspace = true, default-features = false }
 
+# `thumbnail` opens the empty file a preview service made without following a link or waiting for a
+# pipe (src/thumbnail.rs); already in the tree through solidcraft-io.
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, default-features = false, features = ["std", "fs"] }
+
 [build-dependencies]
 # The model cache's key (evaluation_source.rs).
 sha2 = { workspace = true }

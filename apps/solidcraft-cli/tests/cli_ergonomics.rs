@@ -648,6 +648,20 @@ fn thumbnail_fills_the_empty_file_a_preview_service_made() {
     }
 }
 
+/// An empty file that can't be written to is replaced whole, as one that holds something is.
+#[test]
+fn thumbnail_replaces_an_empty_read_only_file() {
+    let dir = Scratch::new("thumbnail-read-only");
+    let design = parametric_design(&dir);
+    let out = dir.0.join("picture.png");
+    std::fs::write(&out, b"").unwrap();
+    let mut permissions = std::fs::metadata(&out).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&out, permissions).unwrap();
+    json_output(thumbnail(&design, &out));
+    assert!(image::load_from_memory(&std::fs::read(&out).unwrap()).is_ok());
+}
+
 /// A design with no saved picture, a file that is no design and a file that is not there are
 /// errors that name the file, and the picture that was at `--out` stays.
 #[test]

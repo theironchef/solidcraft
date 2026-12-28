@@ -42,22 +42,34 @@ fn reply(out: &str, picture: &solidcraft_design_preview::Picture) -> Result<(), 
 /// Writes `png` into the file at `target` itself when that file is there and empty; `false` leaves
 /// it to the caller. A file manager's preview service makes an empty file, keeps it open and names it
 /// as `--out` (Xfce's tumbler): it never sees a new file moved over that name (#31975). An empty file
-/// holds nothing that a write cut short could lose. The open file is looked at again, so a file or
-/// link that took the name in between is not written to unless it is empty too.
+/// holds nothing that a write cut short could lose. The open file is looked at again, so a file that
+/// took the name in between is not written to unless it is empty too; a link that did is not
+/// followed, and a pipe not waited for. A file that can't be opened (an empty one that is read-only)
+/// is left to the caller as well.
 fn fill_empty(target: &std::path::Path, png: &[u8]) -> std::io::Result<bool> {
     use std::io::Write as _;
     let empty = |meta: &std::fs::Metadata| meta.is_file() && meta.len() == 0;
     if !std::fs::symlink_metadata(target).is_ok_and(|meta| empty(&meta)) {
         return Ok(false);
     }
-    let mut file = std::fs::OpenOptions::new().write(true).open(target)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits().cast_signed());
+    }
+    let Ok(mut file) = options.open(target) else { return Ok(false) };
     if !file.metadata().is_ok_and(|meta| empty(&meta)) {
         return Ok(false);
     }
     if let Err(e) = file.write_all(png) {
         // Empty again, as it was found.
-        let _ = file.set_len(0);
-        return Err(e);
+        return Err(match file.set_len(0) {
+            Ok(()) => e,
+            Err(left) => std::io::Error::new(e.kind(), format!("{e}; part of the picture is left in the file: {left}")),
+        });
     }
     Ok(true)
 }

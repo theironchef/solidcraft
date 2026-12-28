@@ -124,7 +124,10 @@ install_previews() {
   if [ -f "$src" ] && mkdir -p "$mime" 2>/dev/null; then
     tmp="$mime/.$DESK_ID.tmp.$$"
     if { cat "$src" && printf '<!-- %s -->\n' "$DESK_MARKER"; } >"$tmp" 2>/dev/null; then
-      if put_marked "$tmp" "$mime/$DESK_ID.xml"; then
+      put_marked "$tmp" "$mime/$DESK_ID.xml"
+      # Until a refresh has read the definition (its cache is then the newer file), each launch
+      # tries one: the command may have been missing or have failed the last time.
+      if grep -qF "$DESK_MARKER" "$mime/$DESK_ID.xml" 2>/dev/null && [ -z "$(find "$data/mime/mime.cache" -newer "$mime/$DESK_ID.xml" 2>/dev/null)" ]; then
         command -v update-mime-database >/dev/null 2>&1 && update-mime-database "$data/mime" >/dev/null 2>&1
       fi
     else

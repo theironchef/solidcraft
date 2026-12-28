@@ -197,6 +197,20 @@ class AppRunCli(unittest.TestCase):
         self.run_apprun(DESKTOPINTEGRATION="1")
         self.assertFalse(mime.exists() or thumbnailer.exists())
 
+    def test_a_failed_refresh_of_the_file_types_is_tried_again(self):
+        self.install_preview_sources()
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        refresh = tools / "update-mime-database"
+        calls = self.tmp / "refreshes"
+        self.env["PATH"] = f"{tools}:{self.env['PATH']}"
+        # Fails twice, then writes the cache, as the real one does; after that it isn't run again.
+        for ending, count in (("exit 1", 1), ("exit 1", 2), ('touch "$1/mime.cache"', 3), ("exit 1", 3)):
+            refresh.write_text(f'#!/bin/sh\necho "$1" >>"{calls}"\n{ending}\n')
+            refresh.chmod(0o755)
+            self.run_apprun()
+            self.assertEqual(calls.read_text().splitlines(), [str(self.home / ".local/share/mime")] * count)
+
     def test_preview_files_of_the_user_and_the_opt_out_are_respected(self):
         mime, thumbnailer = self.install_preview_sources()
         self.run_apprun(SOLIDCRAFT_NO_DESKTOP_INTEGRATION="1")
