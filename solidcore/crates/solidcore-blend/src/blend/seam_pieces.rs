@@ -709,18 +709,22 @@ fn pieces(
             if let Some(r) = reach_of(i) {
                 if watching_seams() {
                     // one it can't read is not known to be none: the blend is run cleared
-                    if seams_under_end(k, b, e, at, edges).map_or(true, |found| !found.is_empty()) {
+                    if seams_under_end(k, b, e, at, edges).map_or(true, |(faces, splits)| {
+                        !(faces.is_empty() && splits.is_empty())
+                    }) {
                         note_seam_to_clear();
                     }
                 }
+                let (mut splits, points) = splits_beside(k, b, e, at, edges, r)?;
                 if cleared {
-                    for f in seams_under_end(k, b, e, at, edges)? {
+                    let (faces, under_end) = seams_under_end(k, b, e, at, edges)?;
+                    for f in faces {
                         if !out.faces.contains(&f) {
                             out.faces.push(f);
                         }
                     }
+                    splits.extend(under_end);
                 }
-                let (splits, points) = splits_beside(k, b, e, at, edges, r)?;
                 for v in points {
                     if !out.points.iter().any(|&(p, _)| p == v) {
                         out.points.push((v, None));
@@ -922,9 +926,12 @@ fn pieces(
     Ok(out)
 }
 
-/// The cylinders and cones of chain edge `e` whose seam a chamfer's end at `e`'s end `at` can run
+/// The seams of a cylinder or cone of chain edge `e` that a chamfer's end at `e`'s end `at` can run
 /// over: `at` is an end of the chain `edges`, and a side edge there lies on the face and ends
-/// where the face's seam (both its sides on the face) begins.
+/// where the seam begins. The faces whose own seam (both its sides on the face) that is, and the
+/// seam splits ([`split_of`]) that part such a face from its other piece: a wall that does not go
+/// all the way round, as the half of a rod a flat leaves, is two faces there
+/// (tangency-labs/solidcraft#42151).
 ///
 /// # Errors
 /// Those of the topology walks and the seam test.
@@ -934,11 +941,12 @@ fn seams_under_end(
     e: EdgeId,
     at: VertexId,
     edges: &[EdgeId],
-) -> Result<Vec<FaceId>> {
+) -> Result<(Vec<FaceId>, Vec<SeamSplit>)> {
     let mut found = Vec::new();
+    let mut splits = Vec::new();
     let through = vertex::edges(b, at, None)?;
     if edge::is_closed(b, e)? || through.iter().any(|&x| x != e && edges.contains(&x)) {
-        return Ok(found);
+        return Ok((found, splits));
     }
     let on_e = edge::faces(b, e, None)?;
     for side in through {
@@ -950,22 +958,31 @@ fn seams_under_end(
         };
         let on_side = edge::faces(b, side, None)?;
         for x in vertex::edges(b, far, None)? {
-            let [f] = *edge::faces(b, x, None)?.as_slice() else {
+            if x == side {
+                continue;
+            }
+            let on_x = edge::faces(b, x, None)?;
+            let mut rolled_on = None;
+            for &f in &on_x {
+                let kind = b.face(f)?.surface.as_ref().map(Surface::kind);
+                if on_e.contains(&f)
+                    && on_side.contains(&f)
+                    && matches!(kind, Some(SurfaceKind::Cone(_)))
+                {
+                    rolled_on = Some(f);
+                }
+            }
+            let Some(f) = rolled_on else {
                 continue;
             };
-            let kind = b.face(f)?.surface.as_ref().map(Surface::kind);
-            if x != side
-                && !found.contains(&f)
-                && on_e.contains(&f)
-                && on_side.contains(&f)
-                && matches!(kind, Some(SurfaceKind::Cone(_)))
-                && edge::is_seam(k, b, x)?
-            {
+            if on_x.len() > 1 {
+                splits.extend(split_of(k, b, x)?);
+            } else if !found.contains(&f) && edge::is_seam(k, b, x)? {
                 found.push(f);
             }
         }
     }
-    Ok(found)
+    Ok((found, splits))
 }
 
 /// Whether the chain `edges` at each end of seam split `split` are asked at one size (`reach`:

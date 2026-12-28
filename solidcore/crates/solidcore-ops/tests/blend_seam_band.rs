@@ -1759,6 +1759,48 @@ fn a_ring_s_seam_goes_into_a_narrow_notch_of_its_rim() {
     }
 }
 
+/// tangency-labs/solidcraft#42151: a chamfer on the edge between a cylinder r 20, 63.451 tall, and
+/// a flat that leans through its axis (y = 0.196685 z - 0.98125 on it), with the cylinder's seam
+/// just past the edge's upper end (at 35.12 degrees; the edge ends at 35.09). The wall that stays
+/// goes a third to a half of the way round, so the seam parts it into two faces, and the chamfer
+/// runs over it past the edge's end. It was refused there at 3.5 and 5.7132, and at 12 took 5.8
+/// times the part of `taken`.
+///
+/// `taken` is by hand: the volume between the two faces and the lines joining the feet of a ball
+/// that touches both, one line for each point of the edge, square to the edge there. The ball is
+/// the one whose tangent planes at its feet meet `size` from each foot. Sixteen-point Gauss
+/// quadrature over horizontal slices, to nine digits.
+#[test]
+fn a_chamfer_past_a_seam_between_two_faces_of_the_wall_takes_its_size() {
+    all_fixes();
+    let (r, h, lean, off) = (20.0_f64, 63.451, 0.196_685_f64, 0.98125);
+    for (seam, size, taken) in [
+        (35.128, 3.5, 333.548_066),
+        (35.128, 5.7132, 811.841_234),
+        (44.0, 5.7132, 811.841_234),
+        (35.128, 12.0, 2_675.334_805),
+    ] {
+        let rod = seam_at(make_cylinder([0.0; 3], r, h).unwrap(), seam);
+        let tool = make_cylinder([0.0; 3], 717.255, 717.255).unwrap();
+        // +Z onto the way out of the flat, (0, -1, lean), then its foot onto the flat
+        let tilt = rotation([0.0; 3], [1.0, 0.0, 0.0], 1.0_f64.atan2(lean)).unwrap();
+        let onto = translation([0.0, -off, 0.0]).unwrap();
+        tool.transform(&then(&tilt, &onto).unwrap()).unwrap();
+        let b = boolean(rod, tool, BooleanOp::Subtract).unwrap().unwrap();
+        let whole = volume(&b);
+        let z = 0.37 * h;
+        let y = lean * z - off;
+        let picks = [edge_within(&b, [(r * r - y * y).sqrt(), y, z], 1e-2)];
+        let got = blended_counts(&b, Blend::Chamfer, size, &picks)
+            .unwrap_or_else(|e| panic!("size {size}, seam at {seam}: {e}"));
+        let off_part = whole - got.0;
+        assert!(
+            (off_part - taken).abs() < 1e-4 * taken,
+            "size {size}, seam at {seam}: {off_part} taken for {taken}"
+        );
+    }
+}
+
 /// The socket of solidcraft#21939: a 10 x 5 x 10 block at (-5, 0, 0), a channel r 0.9 cut 6 up
 /// from (0, -`d`, 5), its seam at `seam` degrees from +X, and a sphere r 1 about (0, 0, 5) cut.
 /// The channel leaves the face y = 0 at x = +-sqrt(0.81 - d^2) and runs over the socket's top.
