@@ -846,6 +846,17 @@ impl InstancedMesh {
         self.instances.extend_from_slice(&slot.to_le_bytes());
     }
 
+    /// Draw the edges of placement `row` in `edge` and its hidden edges in `hidden` from now on, as
+    /// if it had been placed so ([`Self::place_moved`]). Nothing changes past the last placement.
+    pub fn recolour_edges(&mut self, row: u32, edge: PaletteIndex, hidden: PaletteIndex) {
+        // After the move's twelve numbers and the colour.
+        let words =
+            usize::try_from(row).ok().and_then(|row| row.checked_mul(INSTANCE_SIZE)).and_then(|at| self.instances.get_mut(at..)?.get_mut(52..60));
+        for (word, index) in words.into_iter().flat_map(|w| w.chunks_exact_mut(4)).zip([edge, hidden]) {
+            word.copy_from_slice(&index.0.to_le_bytes());
+        }
+    }
+
     /// Its edges at every placement as line records ([`LINE_SIZE`]), in the placement's edge
     /// colour, appended to `lines` (and to `hidden`, in its hidden edge colour, when `hidden`
     /// is given): the lines the GPU draws from [`InstancedMesh::edges`], at full detail.

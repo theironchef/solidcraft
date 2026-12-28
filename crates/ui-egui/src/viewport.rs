@@ -3598,6 +3598,9 @@ struct BodyDraw {
     mesh: std::sync::Arc<solidcraft_engine::geom::Mesh>,
     /// The move from `mesh` to where the body stands, for a body drawn as an instance.
     place: Option<solidcraft_engine::doc::Mat>,
+    /// Its placements among the scene's instanced meshes ([`Placed::rows`]), which hold the colours
+    /// of its edges; none for a body not drawn as an instance.
+    rows: Vec<(u32, u32)>,
     /// The palette index of each face's colour, and the body's fallback (shared by the copies
     /// of a part that look the same, [`CopyLook`]).
     face_colors: std::sync::Arc<[crate::gpu::PaletteIndex]>,
@@ -3999,6 +4002,16 @@ struct Instances {
     warmed: Option<WarmedParts>,
 }
 
+/// A body drawn as an instance ([`Instances::place`]).
+struct Placed {
+    /// The shared mesh, and the move from it to where the body stands.
+    mesh: std::sync::Arc<solidcraft_engine::geom::Mesh>,
+    place: solidcraft_engine::doc::Mat,
+    /// Its placements: each one's mesh in [`GpuScene::instanced`] and its row there (one per look
+    /// for a body whose faces have looks of their own).
+    rows: Vec<(u32, u32)>,
+}
+
 impl Instances {
     /// Keep reference meshes at every size: their triangles do not change when a joint moves.
     /// Other bodies share triangles when repeated or large enough to warrant a separate draw.
@@ -4055,14 +4068,14 @@ impl Instances {
         look: crate::gpu::InstanceLook,
         oit: bool,
         motion: u32,
-    ) -> Option<(std::sync::Arc<solidcraft_engine::geom::Mesh>, solidcraft_engine::doc::Mat)> {
+    ) -> Option<Placed> {
         let (mesh, m, lod_eligible) = self.candidates.get(&b.name)?.clone();
         // A smaller single reference mesh formerly used the sorted CPU glass stream.
         if !lod_eligible && matches!(look, crate::gpu::InstanceLook::Glass | crate::gpu::InstanceLook::Faded) && !oit {
             return None;
         }
-        self.add_placement(&mesh, &m, true, b.is_closed(), col, edge, look, true, Some(b), motion)?;
-        Some((mesh, m))
+        let row = self.add_placement(&mesh, &m, true, b.is_closed(), col, edge, look, true, Some(b), motion)?;
+        Some(Placed { mesh, place: m, rows: vec![row] })
     }
 
     /// Draw `b`, whose faces have looks of their own, as instances one look at a time: each
@@ -4079,7 +4092,7 @@ impl Instances {
         edge: (crate::gpu::PaletteIndex, crate::gpu::PaletteIndex),
         oit: bool,
         motion: u32,
-    ) -> Option<(std::sync::Arc<solidcraft_engine::geom::Mesh>, solidcraft_engine::doc::Mat)> {
+    ) -> Option<Placed> {
         let (mesh, m, _) = self.candidates.get(&b.name)?.clone();
         // Glass parts sort on the CPU without order-independent blending: as the body itself.
         if !oit && looks.iter().any(|(_, l)| matches!(l, crate::gpu::InstanceLook::Glass | crate::gpu::InstanceLook::Faded)) {
@@ -4105,19 +4118,21 @@ impl Instances {
         };
         self.parts_used.insert(key);
         let closed = b.is_closed();
+        let mut rows = Vec::with_capacity(parts.len());
         for (part, (col, look)) in parts.iter().zip(looks) {
             if !part.triangles.is_empty() {
                 // Levels of detail would merge triangles across faces of different looks.
-                self.add_placement(part, &m, false, closed, *col, edge, *look, false, None, motion)?;
+                rows.push(self.add_placement(part, &m, false, closed, *col, edge, *look, false, None, motion)?);
             }
         }
-        Some((mesh, m))
+        Some(Placed { mesh, place: m, rows })
     }
 
     /// One placement `m` of `mesh` in colour `col` with edges in `edge`, drawn `look` and moved by
     /// the motion in slot `motion`, among the instances (its triangles made, or kept from the last
     /// scene, the first time; with its levels of detail when `levels`; its edges shared too, with
-    /// `shared_edges_too`, where the renderer draws them).
+    /// `shared_edges_too`, where the renderer draws them). Its mesh's index in `meshes` and its row
+    /// among that mesh's placements.
     #[allow(clippy::too_many_arguments)]
     fn add_placement(
         &mut self,
@@ -4131,7 +4146,7 @@ impl Instances {
         shared_edges_too: bool,
         body: Option<&solidcraft_engine::doc::ModelBody>,
         motion: u32,
-    ) -> Option<()> {
+    ) -> Option<(u32, u32)> {
         let mesh = mesh.clone();
         let wants_levels = levels;
         let rows = [0, 1, 2].map(|r| [m[0][r] as f32, m[1][r] as f32, m[2][r] as f32, m[3][r] as f32]);
@@ -4172,12 +4187,13 @@ impl Instances {
         let (_, inst) = self.meshes.get_mut(at)?;
         let row = u32::try_from(inst.instances.len() / solidcraft_viewport_gpu::view::INSTANCE_SIZE).unwrap_or(0);
         inst.place_moved(rows, col, edge.0, edge.1, motion);
+        let at = u32::try_from(at).unwrap_or(u32::MAX);
         if let Some(b) = body
             && look == crate::gpu::InstanceLook::Opaque
         {
-            self.placed.insert(b.name.clone(), (u32::try_from(at).unwrap_or(u32::MAX), row));
+            self.placed.insert(b.name.clone(), (at, row));
         }
-        Some(())
+        Some((at, row))
     }
 
     /// The instanced meshes and where each whole body is among them ([`GpuScene::instance_rows`]),
@@ -4500,13 +4516,13 @@ fn queue_blocks(app: &SolveApp, published: &mut PublishedBlocks, changed: &[usiz
         }
     }
     if thin != published.thin {
+        let threaded: std::collections::HashSet<&str> = world.threads.iter().map(|t| t.body.as_str()).collect();
         for (index, draws) in published.blocks.iter_mut().enumerate() {
             for d in draws.iter_mut() {
                 let now = !d.wire && thin_bodies.contains(&d.name);
                 if d.thin != now {
-                    // An instance takes the colours of its edges from its placement, and a thread's
-                    // markings are the scene's own lines, not a block's: a build.
-                    if d.place.is_some() || world.threads.iter().any(|t| t.body == d.name) {
+                    // A thread's markings are the scene's own lines, not a block's: a build.
+                    if threaded.contains(d.name.as_str()) {
                         return false;
                     }
                     d.thin = now;
@@ -4538,8 +4554,24 @@ fn patch_blocks(app: &mut SolveApp, published: &mut PublishedBlocks, key: u64) -
     let budget = PATCH_BUDGET_MS;
     let t0 = crate::now_ms();
     let mut lit = false;
+    // What an instance too thin for its edges draws them in, as a build does.
+    let mut clear = None;
     while let Some(index) = published.pending.pop_first() {
         let Some(draws) = published.blocks.get_mut(index) else { continue };
+        // An instance takes the colours of its edges from its placement, not from the block.
+        for d in draws.iter().filter(|d| !d.rows.is_empty()) {
+            let (edge, hidden) = if d.thin {
+                let clear = *clear.get_or_insert_with(|| sc.color([0; 4]));
+                (clear, clear)
+            } else {
+                (d.edge, d.hidden_edge)
+            };
+            for (mesh, row) in &d.rows {
+                if let Some(m) = sc.instanced.get_mut(*mesh as usize) {
+                    m.recolour_edges(*row, edge, hidden);
+                }
+            }
+        }
         if let Ok(lod) = app.viewport.lod.lock() {
             for d in draws.iter_mut().filter(|d| (edges && !d.no_edges) || d.wire) {
                 d.edge_tol = lod.edge_tolerance_of(d.id);
@@ -5354,17 +5386,18 @@ fn body_scene(
         // faces are drawn in its own colour slot, which does).
         arena.drawn_in_shared(&name, instanced.is_none() && slots.faces != u32::MAX);
         let edge_tol = if (edges && !no_edges) || wire { app.viewport.lod.lock().map_or(0.0, |l| l.edge_tolerance(b)) } else { 0.0 };
-        if edges_shared && let Some((mesh, place)) = &instanced {
+        if edges_shared && let Some(Placed { mesh, place, .. }) = &instanced {
             edge_placements.insert(b.name.clone(), (mesh.clone(), *place));
         }
         // Only the markers ask where pieces of one edge run on, so only they work it out.
         let running_on = if markers { b.running_on() } else { Default::default() };
         let body = match instanced {
-            Some((mesh, place)) => BodyDraw {
+            Some(Placed { mesh, place, rows }) => BodyDraw {
                 name,
                 id,
                 mesh,
                 place: Some(place),
+                rows,
                 face_colors,
                 body_color: slots.body,
                 face_classes,
@@ -5391,6 +5424,7 @@ fn body_scene(
                 id,
                 mesh: bead.as_ref().map_or_else(|| drawn_mesh(app, b), |(_, _, mesh)| mesh.clone()),
                 place: None,
+                rows: Vec::new(),
                 face_colors,
                 body_color: slots.body,
                 face_classes,
@@ -23392,6 +23426,7 @@ mod tests {
             id: 0,
             mesh: mesh.clone(),
             place: Some(place),
+            rows: Vec::new(),
             face_colors: std::sync::Arc::from([]),
             body_color: crate::gpu::PaletteIndex(0),
             face_classes: std::sync::Arc::from([]),
@@ -23485,6 +23520,7 @@ mod tests {
             id: 0,
             mesh: mesh.clone(),
             place: None,
+            rows: Vec::new(),
             face_colors: std::sync::Arc::from([]),
             body_color: crate::gpu::PaletteIndex(0),
             face_classes: std::sync::Arc::from(vec![class; faces]),
@@ -26700,6 +26736,127 @@ mod tests {
         assert!(!app.viewport.body_lines.lock().unwrap().contains_key("Ink"), "far off again, no edges");
         let patched = app.viewport.last_scene.lock().unwrap().clone().unwrap();
         assert_built_blocks(&app, &patched);
+    }
+
+    /// A board and a thin stroke on it placed `n` times, one over the other, seen from 75 mm (see
+    /// [`thin_strokes`]): the strokes are instances of the part, its edges drawn from its shared
+    /// ones when `edges`, the top face in a colour of its own when `painted`.
+    fn thin_copies(n: usize, edges: bool, painted: bool) -> SolveApp {
+        let mut app = thin_strokes(0);
+        app.viewport.gpu =
+            Some(GpuTarget { format: egui_wgpu::wgpu::TextureFormat::Rgba8Unorm, depth: None, samples: 1, tess: false, oit: false, edges });
+        app.run("component.create", json!({"name": "Stroke"})).unwrap();
+        app.run(
+            "solid.box",
+            json!({"length": 20, "width": 0.1, "height": 0.01, "corner": [15.0, 12.0, 1.6], "body_name": "Ink", "operation": "new"}),
+        )
+        .unwrap();
+        if painted {
+            app.run("appearance.assign", json!({"body": "Ink", "faces": [[25.0, 12.05, 1.61]], "color": "#cc2222"})).unwrap();
+        }
+        for i in 1..n {
+            app.run("occurrence.copy", json!({"component": "Stroke", "translate": [0.0, 0.0, 0.02 * i as f64]})).unwrap();
+        }
+        app.run("component.activate", json!({"component": "root"})).unwrap();
+        app
+    }
+
+    /// Every placement of `scene`'s instanced meshes, with the colours it names (its faces', its
+    /// edges' and its hidden edges') in place of their numbers in the scene's own palette.
+    fn placements_drawn(scene: &GpuScene) -> Vec<Vec<([u8; 48], [[u8; 4]; 3], [u8; 4])>> {
+        let word = |p: &[u8], at: usize| <[u8; 4]>::try_from(&p[at..at + 4]).unwrap();
+        let colour = |p: &[u8], at: usize| scene.palette.get(crate::gpu::PaletteIndex(u32::from_le_bytes(word(p, at)))).unwrap();
+        let placement = |p: &[u8]| (p[..48].try_into().unwrap(), [48, 52, 56].map(|at| colour(p, at)), word(p, 60));
+        scene.instanced.iter().map(|m| m.instances.chunks_exact(crate::gpu::INSTANCE_SIZE).map(placement).collect()).collect()
+    }
+
+    /// A zoom that makes the copies of a part too thin for their edges, or gives them their edges
+    /// back, patches the scene too: a copy drawn as an instance takes the colours of its edges from
+    /// its placement, and the whole scene was built again for them, on every such step of a zoom of
+    /// a large assembly (#35410).
+    #[test]
+    fn a_zoom_that_changes_the_thin_edges_of_copies_patches_their_placements() {
+        for (edges, painted) in [(true, false), (false, false), (true, true)] {
+            let case = format!("shared edges {edges}, painted {painted}");
+            let mut app = thin_copies(3, edges, painted);
+            let key = scene_key(&app);
+            publish_model_scene(&mut app, key);
+            let published = |app: &SolveApp| app.viewport.last_scene.lock().unwrap().clone().unwrap();
+            // Whether each placement of the strokes has edges to see.
+            let seen = |scene: &GpuScene| -> Vec<bool> { placements_drawn(scene).iter().flatten().map(|(_, c, _)| c[1][3] != 0).collect() };
+            let looks = if painted { 2 } else { 1 };
+            assert_eq!(seen(&published(&app)), vec![false; 3 * looks], "far off, no copy draws its edges ({case})");
+            for (distance, drawn) in [(7.5, true), (75.0, false), (7.5, true)] {
+                rested_at(&mut app, distance);
+                let after = scene_key(&app);
+                assert_ne!(after, app.viewport.key, "the mask changes the scene's key ({case})");
+                assert!(patch_edge_steps(&mut app, after), "patched, not built again ({case})");
+                assert_eq!((app.viewport.key, app.viewport.scenes_built), (after, 1), "{case}");
+                let patched = published(&app);
+                assert_eq!(seen(&patched), vec![drawn; 3 * looks], "at {distance} mm ({case})");
+                assert_built_blocks(&app, &patched);
+                assert!(
+                    placements_drawn(&patched) == placements_drawn(&build_scene(&app)),
+                    "the placements a build makes, at {distance} mm ({case})"
+                );
+            }
+        }
+    }
+
+    /// The placements of the copies follow their blocks: a frame that rebuilds one block of several
+    /// changes the copies in it and no other, and the scene it ends with is the one a build makes.
+    #[test]
+    fn the_placements_of_many_copies_are_patched_a_few_a_frame() {
+        // More bodies than a block holds.
+        let mut app = thin_copies(70, true, false);
+        let key = scene_key(&app);
+        publish_model_scene(&mut app, key);
+        rested_at(&mut app, 7.5);
+        let after = scene_key(&app);
+        app.viewport.patch_budget_ms = Some(0.0);
+        let with_edges = |app: &SolveApp| {
+            let scene = app.viewport.last_scene.lock().unwrap().clone().unwrap();
+            placements_drawn(&scene).iter().flatten().filter(|(_, c, _)| c[1][3] != 0).count()
+        };
+        assert!(patch_edge_steps(&mut app, after));
+        assert!(patch_pending(&app), "blocks are left");
+        let first = with_edges(&app);
+        assert!(first > 0 && first < 70, "only the first block's copies have their edges yet: {first}");
+        let mut frames = 0;
+        while patch_pending(&app) && frames < 100 {
+            assert!(patch_edge_steps(&mut app, after), "patched, not built");
+            frames += 1;
+        }
+        assert_eq!((with_edges(&app), app.viewport.key, app.viewport.scenes_built), (70, after, 1));
+        let patched = app.viewport.last_scene.lock().unwrap().clone().unwrap();
+        assert_built_blocks(&app, &patched);
+        assert!(placements_drawn(&patched) == placements_drawn(&build_scene(&app)), "the placements a build makes");
+    }
+
+    /// Measurement (manual): a zoom that flips the edges of every copy of a part, as a whole build
+    /// and as patches; `SOLIDCRAFT_SCALE_COPIES` copies (3,000 by default).
+    #[test]
+    #[ignore = "manual timing"]
+    fn thin_copies_zoom_cost() {
+        let n = std::env::var("SOLIDCRAFT_SCALE_COPIES").ok().and_then(|v| v.parse().ok()).unwrap_or(3000);
+        let mut app = thin_copies(n, true, false);
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1e3;
+        let key = scene_key(&app);
+        publish_model_scene(&mut app, key);
+        for distance in [7.5, 75.0, 7.5] {
+            rested_at(&mut app, distance);
+            let key = scene_key(&app);
+            let (mut frames, mut slowest, mut total) = (0, 0.0_f64, 0.0_f64);
+            while app.viewport.key != key && frames < 10_000 {
+                let t = std::time::Instant::now();
+                if !patch_edge_steps(&mut app, key) {
+                    publish_model_scene(&mut app, key);
+                }
+                let took = ms(t);
+                (frames, slowest, total) = (frames + 1, slowest.max(took), total + took);
+            }
+            println!("COPIES n={n} at={distance} frames={frames} slowest_ms={slowest:.1} total_ms={total:.1} builds={}", app.viewport.scenes_built);
+        }
     }
 
     /// Measurement (manual): a whole model scene's build against patching it, on the design in
