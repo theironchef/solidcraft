@@ -5834,6 +5834,66 @@ fn evaluated_mesh_transfer_past_the_vertex_budget_after_sharing_is_refused() {
     assert_eq!(s.doc.to_json(), before);
 }
 
+/// A session with one body, "Shaft": 16 mm across and 60 mm long, a chamfer at each end and a
+/// keyway along the top.
+fn keyed_shaft() -> Session {
+    let mut s = Session::default();
+    s.execute("solid.cylinder", &json!({"diameter":16,"height":60,"axis":"X","body_name":"Shaft"})).unwrap();
+    for x in [0, 60] {
+        s.execute("solid.chamfer", &json!({"edges":[[x,0,8]],"distance":1})).unwrap();
+    }
+    s.execute("solid.box", &json!({"length":30,"width":5,"height":10,"corner":[15,-2.5,5],"operation":"cut"})).unwrap();
+    s
+}
+
+#[test]
+fn evaluated_mesh_transfer_gets_coarser_to_stay_within_the_triangles_asked_for() {
+    let mut s = keyed_shaft();
+    let before = s.doc.to_json();
+    // #25864: the count jumps between close tolerances, and at 0.009 mm it passes the limit
+    let message = s.execute("model.mesh", &json!({"body":"Shaft","tolerance":0.009})).unwrap_err().to_string();
+    assert!(message.contains("transfer budget"), "{message}");
+    for most in [16384, 7000, 3000, 1700] {
+        let result = s.execute("model.mesh", &json!({"body":"Shaft","tolerance":0.009,"max_triangles":most})).unwrap();
+        let count = result["triangles"].as_array().unwrap().len();
+        let reached = result["tolerance"].as_f64().unwrap();
+        assert!(count <= most && reached > 0.009, "{count} triangles at {reached} mm, at most {most}");
+        // the reply is the mesh of the tolerance it names
+        let again = s.execute("model.mesh", &json!({"body":"Shaft","tolerance":reached})).unwrap();
+        assert_eq!((&again["positions"], &again["triangles"]), (&result["positions"], &result["triangles"]));
+        // and one a tenth finer has too many triangles
+        let finer = s.execute("model.mesh", &json!({"body":"Shaft","tolerance":reached / 1.1}));
+        assert!(finer.is_err() || finer.is_ok_and(|r| r["triangles"].as_array().unwrap().len() > most), "{count} of {most} at {reached} mm");
+    }
+    assert_eq!(s.doc.to_json(), before);
+}
+
+#[test]
+fn evaluated_mesh_transfer_keeps_the_tolerance_asked_for_when_the_mesh_fits() {
+    let mut s = keyed_shaft();
+    let plain = s.execute("model.mesh", &json!({"body":"Shaft","tolerance":0.05})).unwrap();
+    assert!(plain.get("tolerance").is_none(), "a reply names its tolerance only when it could differ");
+    let limited = s.execute("model.mesh", &json!({"body":"Shaft","tolerance":0.05,"max_triangles":16384})).unwrap();
+    assert_eq!(limited["tolerance"], 0.05);
+    assert_eq!((&limited["positions"], &limited["triangles"]), (&plain["positions"], &plain["triangles"]));
+}
+
+#[test]
+fn evaluated_mesh_transfer_refuses_a_triangle_limit_no_tolerance_can_keep() {
+    // a box has 12 triangles however coarse, and a mesh body has the ones it was imported with
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length":2,"width":3,"height":4,"body_name":"Box"})).unwrap();
+    assert_eq!(s.execute("model.mesh", &json!({"body":"Box","max_triangles":12})).unwrap()["triangles"].as_array().unwrap().len(), 12);
+    let message = s.execute("model.mesh", &json!({"body":"Box","max_triangles":11})).unwrap_err().to_string();
+    assert!(message.contains("12 triangles, at most 11"), "{message}");
+    for bad in [json!(0), json!(16385), json!(-1), json!(1.5), json!("many")] {
+        assert!(s.execute("model.mesh", &json!({"body":"Box","max_triangles":bad})).is_err(), "{bad}");
+    }
+    let mut s = strip_of_unshared_triangles(3000, 3000);
+    let message = s.execute("model.mesh", &json!({"body":"Strip","max_triangles":2999})).unwrap_err().to_string();
+    assert!(message.contains("3000 triangles, at most 2999"), "{message}");
+}
+
 #[test]
 fn host_resource_policy_is_exact_user_state_and_never_design_data() {
     let defaults = HostLimits::default();

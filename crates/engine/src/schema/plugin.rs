@@ -140,6 +140,12 @@ pub struct MeshParams {
     /// Chord tolerance in mm. Default: 0.05; must be finite and positive.
     #[serde(default = "mesh_tolerance")]
     pub tolerance: f64,
+    /// The most triangles the caller takes, 1 to 16384. A mesh with more at `tolerance` is made
+    /// coarser until it fits, and the reply names the tolerance reached. Left out: a mesh over
+    /// 16384 triangles is refused.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 16384))]
+    pub max_triangles: Option<usize>,
 }
 fn mesh_tolerance() -> f64 {
     0.05
@@ -151,6 +157,9 @@ pub struct MeshResult {
     pub frame: String,
     pub positions: Vec<[f64; 3]>,
     pub triangles: Vec<[u32; 3]>,
+    /// The chord tolerance (mm) this mesh was made at: only with `max_triangles`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
 }

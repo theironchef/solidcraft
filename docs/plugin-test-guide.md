@@ -137,7 +137,7 @@ is committed as one undo step.
 
 The optional `model.mesh` grant returns an evaluated body's component-local vertices
 and triangle indices, corners at the same point shared, up to 8192 vertices and 16384 triangles, subject also to a
-1 MiB result cap. It contains no reconstruction or conversion algorithm. The bundled
+1 MiB result cap. With `max_triangles` the mesh is made coarser until it fits. It contains no reconstruction or conversion algorithm. The bundled
 box sample does not request that grant.
 
 The API identifier is the package declaration in the

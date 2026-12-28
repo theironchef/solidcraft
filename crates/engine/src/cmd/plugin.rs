@@ -17,9 +17,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("file.import", "Import with Plugin", checked!("file.import", import)).icon("import").noundo()
         .contract(&TypedContract::<ImportParams>::new()).output(output_schema_for::<ImportedDesign>)
         .params("path, format?: installed importer plugin_id.entry (default: the one claiming the file's extension; see plugin.list importers), options?: the importer's declared options, named?: bool (refusals name the missing grant and how to approve it); opens the file as a new, unsaved design made by the importer plugin and returns its loss_report; never opens a dialog"),
-    CommandSpec::new("model.mesh", "Read Body Mesh", checked!("model.mesh", mesh)).icon("inspect").noundo().read_only()
+    CommandSpec::new("model.mesh", "Read Body Mesh", checked!("model.mesh", read_mesh)).icon("inspect").noundo().read_only()
         .contract(&TypedContract::<MeshParams>::new()).output(output_schema_for::<MeshResult>)
-        .params("body, tolerance?: finite positive chord tolerance in mm (default 0.05); evaluated component-local mesh, corners at the same point shared, at most 8192 vertices and 16384 triangles; no files or model changes"),
+        .params("body, tolerance?: finite positive chord tolerance in mm (default 0.05), max_triangles?: 1 to 16384 (a mesh with more is made coarser until it fits, and the reply gives the tolerance reached); evaluated component-local mesh, corners at the same point shared, at most 8192 vertices and 16384 triangles; no files or model changes"),
     CommandSpec::new("plugin.check", "Check Plugin", checked!("plugin.check", check)).icon("inspect").noundo().read_only().doc_only()
         .contract(&TypedContract::<CheckParams>::new()).output(output_schema_for::<crate::schema::plugin::CheckResult>)
         .params("path: plugin package folder or .zip; checks it as Install and a call would (manifest, size limits, permissions, the component's WIT world and version) and lists each problem with how to fix it; runs no plugin code and installs nothing"),
@@ -348,26 +348,103 @@ fn tools(s: &mut Session, p: &Value) -> Result<Value> {
         .map_err(|e| bad("plugin.tools", e.to_string()))
 }
 
-fn mesh(s: &mut Session, p: &Value) -> Result<Value> {
+fn read_mesh(s: &mut Session, p: &Value) -> Result<Value> {
     let p: MeshParams = serde_json::from_value(p.clone()).map_err(|e| bad("model.mesh", e.to_string()))?;
     if !p.tolerance.is_finite() || p.tolerance <= 0. {
         return Err(bad("model.mesh", "tolerance must be finite and positive"));
     }
+    if p.max_triangles.is_some_and(|most| !(1..=MESH_MAX_TRIANGLES).contains(&most)) {
+        return Err(bad("model.mesh", format!("max_triangles must be from 1 to {MESH_MAX_TRIANGLES}")));
+    }
     let state = s.model.state();
     let body = state.body(&p.body).ok_or_else(|| bad("model.mesh", "unknown body"))?;
-    let mesh = body.body.mesh(&solidcraft_kernel::MeshTolerance::chord(p.tolerance))?;
+    let ((positions, triangles), tolerance) = match p.max_triangles {
+        None => (mesh(&body.body, p.tolerance, MESH_MAX_TRIANGLES)?.map_err(|over| over.refusal)?, None),
+        Some(most) => {
+            let (mesh, reached) = mesh_within(&body.body, p.tolerance, most)?;
+            (mesh, Some(reached))
+        }
+    };
+    let component = body.component;
+    let result = MeshResult { body: p.body, component, frame: "component-local-mm".into(), positions, triangles, tolerance, param_warnings: vec![] };
+    serde_json::to_value(result).map_err(|e| bad("model.mesh", e.to_string()))
+}
+
+/// A mesh as `model.mesh` hands it over: every distinct corner once, and the triangles.
+type TransferMesh = (Vec<[f64; 3]>, Vec<[u32; 3]>);
+
+/// A mesh too big to hand over.
+struct OverBudget {
+    /// How many times what is allowed it has, at most.
+    times: f64,
+    refusal: crate::EngineError,
+}
+
+/// `body`'s mesh at `tolerance`, when it has at most `most` triangles and [`MESH_MAX_VERTICES`]
+/// distinct vertices.
+fn mesh(body: &solidcraft_kernel::Body, tolerance: f64, most: usize) -> Result<std::result::Result<TransferMesh, OverBudget>> {
+    let mesh = body.mesh(&solidcraft_kernel::MeshTolerance::chord(tolerance))?;
+    let count = mesh.triangles.len();
     // (sharing never changes the triangle count, so a body over that limit is refused before any
     // array of its corners is built)
-    if mesh.triangles.len() > MESH_MAX_TRIANGLES {
-        return Err(bad(
-            "model.mesh",
-            format!("mesh exceeds the plugin transfer budget: {} triangles, at most {MESH_MAX_TRIANGLES}", mesh.triangles.len()),
-        ));
+    if count > most {
+        let refusal = bad("model.mesh", format!("mesh exceeds the plugin transfer budget: {count} triangles, at most {most}"));
+        return Ok(Err(OverBudget { times: count as f64 / most as f64, refusal }));
     }
-    let (positions, triangles) = shared_corners(mesh.positions.iter().map(|v| [v.x, v.y, v.z]), &mesh.triangles)?;
-    let component = body.component;
-    let result = MeshResult { body: p.body, component, frame: "component-local-mm".into(), positions, triangles, param_warnings: vec![] };
-    serde_json::to_value(result).map_err(|e| bad("model.mesh", e.to_string()))
+    let times = mesh.positions.len() as f64 / MESH_MAX_VERTICES as f64;
+    Ok(shared_corners(mesh.positions.iter().map(|v| [v.x, v.y, v.z]), &mesh.triangles).map_err(|refusal| OverBudget { times, refusal }))
+}
+
+/// How many meshes [`mesh_within`] makes at most while it looks for one that fits.
+const MESH_COARSER_TRIES: usize = 24;
+/// How many times [`mesh_within`] halves the gap between a tolerance that fits and one that does
+/// not. The gap is at most 16 times wide at first ([`MESH_COARSER_STEP`]), so it ends below a tenth.
+const MESH_FINER_TRIES: usize = 5;
+/// The least and the most [`mesh_within`] multiplies a tolerance that is too fine by.
+const MESH_COARSER_STEP: std::ops::RangeInclusive<f64> = 2. ..=16.;
+
+/// `body`'s mesh with at most `most` triangles, and the tolerance it was made at: `tolerance` when
+/// that fits, else a coarser one close to the finest that fits. The number of triangles can
+/// triple between two close tolerances, so a caller can't work the tolerance out from a count
+/// (#25864). A body too big at every tolerance (a mesh
+/// body has one mesh; one with many faces needs a few triangles for each) is refused.
+fn mesh_within(body: &solidcraft_kernel::Body, tolerance: f64, most: usize) -> Result<(TransferMesh, f64)> {
+    let mut over = match mesh(body, tolerance, most)? {
+        Ok(mesh) => return Ok((mesh, tolerance)),
+        Err(over) => over,
+    };
+    // A mesh body has the same triangles at every tolerance.
+    if body.is_mesh() {
+        return Err(over.refusal);
+    }
+    // Past the body's own size nothing gets coarser.
+    let coarsest = body.size();
+    let mut too_fine = tolerance;
+    let mut found = None;
+    for _ in 0..MESH_COARSER_TRIES {
+        if too_fine >= coarsest {
+            break;
+        }
+        let next = (too_fine * over.times.clamp(*MESH_COARSER_STEP.start(), *MESH_COARSER_STEP.end())).min(coarsest);
+        match mesh(body, next, most)? {
+            Ok(mesh) => {
+                found = Some((mesh, next));
+                break;
+            }
+            Err(still) => (over, too_fine) = (still, next),
+        }
+    }
+    let Some((mut best, mut fits)) = found else {
+        return Err(over.refusal);
+    };
+    for _ in 0..MESH_FINER_TRIES {
+        let middle = (too_fine * fits).sqrt();
+        match mesh(body, middle, most)? {
+            Ok(finer) => (best, fits) = (finer, middle),
+            Err(_) => too_fine = middle,
+        }
+    }
+    Ok((best, fits))
 }
 
 /// The most distinct vertices `model.mesh` hands a plugin.
