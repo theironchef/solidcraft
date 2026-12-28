@@ -2885,9 +2885,12 @@ mod tests {
     }
 
     /// Escape and Enter, pressed one at a time, never leave a sketch (#1804); Undo right after
-    /// Finish reopens it, and a second Undo removes it and leaves the SKETCH tab.
+    /// Finish reopens it with everything in it (#41385), and the Undo of its creation leaves the SKETCH tab.
     #[test]
     fn keys_keep_a_sketch_open_and_undo_after_finish_reopens_it() {
+        let drawn = |h: &crate::scenario::Harness| {
+            h.app.session.active_sketch.and_then(|id| h.app.session.doc.sketch(id).ok()).map(|sketch| sketch.curves.len())
+        };
         let mut h = crate::scenario::Harness::new();
         h.frames(3);
         h.step(&json!({"start": "sketch.create"})).unwrap();
@@ -2906,6 +2909,10 @@ mod tests {
         h.frames(2);
         assert!(h.app.session.active_sketch.is_some(), "Undo after Finish reopens the sketch");
         assert_eq!(h.app.ui.tab, "SKETCH");
+        assert_eq!(drawn(&h), Some(4), "with the rectangle still in it");
+        h.step(&json!({"key": "Z", "cmd": true})).unwrap();
+        h.frames(2);
+        assert_eq!(drawn(&h), Some(0), "the next Undo takes back the rectangle");
         h.step(&json!({"key": "Z", "cmd": true})).unwrap();
         h.frames(2);
         assert!(h.app.session.active_sketch.is_none());
