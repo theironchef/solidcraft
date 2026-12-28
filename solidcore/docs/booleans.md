@@ -882,7 +882,10 @@ about a leaning axis have such edges, and splitting them left strips that no uni
 there, and the solver answers a point, or a short overlap, up to the root of the tolerance off the
 end; the split is made at the end instead (`touch_at_an_end`, `touching_stretch_at_an_end`). The
 split's point is classified on the curve's own face where the body's nearest object there is an edge
-that face does not have and the tool's face crosses it there (`source_point_3d_classify`); a second
+that face does not have and the tool's face crosses it there (`source_point_3d_classify`), or where
+the curve is an edge of the tool that ends what the tool covers of that face (the corner between a
+bore and two pockets that touch it has a round wall on the bore's and a flat wall on each pocket's,
+tangency-labs/solidcraft#42143); a second
 floor that only touches the bore along the same line parts nothing (`solidcore-ops` `boolean.rs`,
 `a_hole_through_a_floor_that_touches_a_bore_opens_into_the_bore`).
 

@@ -382,6 +382,41 @@ impl ArenaPair<'_> {
         Ok(n.cross(m).length() > COINCIDENT_TANGENT_SINE)
     }
 
+    /// Whether `other`, an edge of the other operand, bounds a face that lies on the surface of
+    /// face `f`, coincident within `tolerance`, with a face beside it that does not: drawn on
+    /// `f`, it parts what the other operand covers of `f` from the rest. `false` where `other`
+    /// is no edge, and where all or none of its faces lie on that surface.
+    fn edge_ends_a_cover_of(
+        &self,
+        k: &Kernel,
+        f: H,
+        other: Option<H>,
+        tolerance: f64,
+    ) -> crate::Result<bool> {
+        let Some(other) = other.filter(|o| o.kind == K_EDGE) else {
+            return Ok(false);
+        };
+        let Some(surface) = self.brep_r(f)?.face(fid(f))?.surface.as_ref() else {
+            return Ok(false);
+        };
+        let b = self.brep_r(other)?;
+        let (mut on, mut off) = (false, false);
+        for g in ed::faces(b, eid(other), None)? {
+            let Some(beside) = b.face(g)?.surface.as_ref() else {
+                return Ok(false);
+            };
+            if surface
+                .coincidence_check(k, beside, tolerance, false)?
+                .are_coincident
+            {
+                on = true;
+            } else {
+                off = true;
+            }
+        }
+        Ok(on && off)
+    }
+
     /// Whether the B-rep of `h` has no edge with a face on one side only: it is no open sheet.
     fn has_no_open_edge(&self, h: H) -> crate::Result<bool> {
         let b = self.brep_r(h)?;
@@ -1204,6 +1239,7 @@ impl ProtoBrep<H> for ArenaPair<'_> {
             return Ok(None);
         };
         let mut is_same_shell = false;
+        let mut ends_cover = false;
         if found.b == topo.b {
             let found_shells = self.topo_shells(found)?;
             let topo_shells = self.topo_shells(topo)?;
@@ -1243,15 +1279,23 @@ impl ProtoBrep<H> for ArenaPair<'_> {
                 // touches itself (a hole's flat floor on the wall of a bore), and a curve in
                 // that face has its split point in the face. Only where the other operand's face
                 // crosses it there: a second floor that touches the bore along the same line
-                // parts nothing, and its vertex would be left in the bore's face.
+                // parts nothing, and its vertex would be left in the bore's face. Or where the
+                // other operand's edge ends what it covers of that face (#42143): the corner
+                // between a bore and two pockets that touch it has a round wall on the bore's,
+                // and a flat wall on each pocket's.
                 // Not in an open sheet, as a body with a face taken out and those beside it run on
                 // to meet (Delete Face): their edges cross other faces that are cut away after.
-                let touches_itself = !slit_sibling
+                let mut touches_itself = !slit_sibling
                     && topo.kind == K_FACE
                     && found.kind != K_FACE
-                    && other_class == PointClassType::Face
-                    && self.has_no_open_edge(topo)?
-                    && self.faces_cross_at(k, topo, other, point, tolerance)?;
+                    && self.has_no_open_edge(topo)?;
+                if touches_itself {
+                    ends_cover = other_class != PointClassType::Face
+                        && self.edge_ends_a_cover_of(k, topo, other, tolerance)?;
+                    touches_itself = ends_cover
+                        || (other_class == PointClassType::Face
+                            && self.faces_cross_at(k, topo, other, point, tolerance)?);
+                }
                 if !slit_sibling && !touches_itself {
                     return Ok(None);
                 }
@@ -1267,9 +1311,12 @@ impl ProtoBrep<H> for ArenaPair<'_> {
         // Only allow that when the other operand crosses `point` through a face interior
         // (so real imprinted edges connect to the vertex); when the other operand only grazes
         // `point` along an edge or vertex, deleting the grazing imprint edge later leaves an
-        // orphaned vertex loopuse inside `topo` (#33496).
-        let allow_face_interior =
-            !is_same_shell || found.kind != K_VERTEX || other_class == PointClassType::Face;
+        // orphaned vertex loopuse inside `topo` (#33496). An edge that ends what the other
+        // operand covers of `topo` stays where that cover is kept or cut away (#42143).
+        let allow_face_interior = !is_same_shell
+            || ends_cover
+            || found.kind != K_VERTEX
+            || other_class == PointClassType::Face;
         // An edge's point is classified on each face of the edge in turn: the first that
         // finds the edge or one of its ends.
         for face in faces {

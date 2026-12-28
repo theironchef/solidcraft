@@ -5640,11 +5640,12 @@ fn a_cut_over_the_end_of_a_block_touching_itself_decides_the_pinched_end_face() 
 /// #42143: a 24 x 24 x 35 block with a bore of radius 2.7 along z, 33 deep, and beside it a
 /// pocket: a round of radius 5 about the bore less the 5.4 square that holds the bore, so each
 /// flat wall of the pocket touches the bore's wall along a line. The four pieces between the
-/// square and the bore, `(5.4^2 - pi 2.7^2) / 4` in section each, are then cut away one by one,
-/// and the last is also kept alone (an intersect). Where a line ends inside the bore's wall at
-/// both ends, no loop of that wall holds it, so the next cut drew it there a second time and the
-/// piece was never closed off from the rest: "the result of two solids keeps faces that bound no
-/// material".
+/// square and the bore, `(5.4^2 - pi 2.7^2) / 4` in section each, are then cut away one by one.
+/// With the pocket on one side of the square only, the piece beside it is cut away, and is kept
+/// alone too (an intersect). Where a line ends inside the bore's wall at both ends, no loop of
+/// that wall holds it, so the next cut drew it there a second time, or, between two sides of the
+/// pocket, not at all, and the piece was never closed off from the rest: "the result of two
+/// solids keeps faces that bound no material".
 #[test]
 fn the_corners_between_a_bore_and_a_pocket_touching_it_are_cut_away() {
     all_fixes();
@@ -5683,7 +5684,7 @@ fn the_corners_between_a_bore_and_a_pocket_touching_it_are_cut_away() {
         ([-20.0, -5.0], [-20.0, 0.0]),
         ([-20.0, -5.0], [-18.0, -7.0]),
         ([-20.0, -5.0], [-20.0, -5.0]),
-        ([-20.0, 0.0], [-33.0, -5.0]),
+        ([-20.0, 0.0], [-33.0, 0.0]),
         ([-34.0, -5.0], [-33.0, -5.0]),
     ] {
         let grade = |what: &str, b: &Body, want: f64| {
@@ -5695,26 +5696,50 @@ fn the_corners_between_a_bore_and_a_pocket_touching_it_are_cut_away() {
         };
         let less = |a: Body, b: Body| boolean(a, b, BooleanOp::Subtract).unwrap().unwrap();
         let deep = top - floor;
-        let bored = less(
-            sized([-12.0, -12.0, -35.0], [24.0, 24.0, 35.0]),
-            make_cylinder([0.0, 0.0, -33.0], r, 33.0).unwrap(),
-        );
-        let pocket = less(
-            make_cylinder([0.0, 0.0, floor], round, deep).unwrap(),
-            sized([-r, -r, floor - 1.0], [2.0 * r, 2.0 * r, deep + 2.0]),
-        );
-        let mut body = less(bored, pocket);
-        let mut want =
-            24.0 * 24.0 * 35.0 - PI * r * r * 33.0 - (PI * round * round - 4.0 * r * r) * deep;
-        grade("before", &body, want);
+        let bored = || {
+            less(
+                sized([-12.0, -12.0, -35.0], [24.0, 24.0, 35.0]),
+                make_cylinder([0.0, 0.0, -33.0], r, 33.0).unwrap(),
+            )
+        };
+        // the round of the pocket less a box over it
+        let pocket = |corner: [f64; 2], size: [f64; 2]| {
+            less(
+                make_cylinder([0.0, 0.0, floor], round, deep).unwrap(),
+                sized(
+                    [corner[0], corner[1], floor - 1.0],
+                    [size[0], size[1], deep + 2.0],
+                ),
+            )
+        };
+        let bore = 24.0 * 24.0 * 35.0 - PI * r * r * 33.0;
         let piece = quarter * (to - from);
+
+        let mut body = less(bored(), pocket([-r, -r], [2.0 * r, 2.0 * r]));
+        let mut want = bore - (PI * round * round - 4.0 * r * r) * deep;
+        grade("before", &body, want);
         for turn in 0..4 {
-            let whole = round_tripped(&body);
-            let kept = boolean(whole, corner(turn, from, to), BooleanOp::Intersect);
-            grade(&format!("piece {turn}"), &kept.unwrap().unwrap(), piece);
             body = less(body, corner(turn, from, to));
             want -= piece;
             grade(&format!("{} cut", turn + 1), &body, want);
+        }
+
+        // the side of the pocket past y = r alone, and a piece on either side of its line
+        let body = less(bored(), pocket([-6.0, -6.0], [12.0, 6.0 + r]));
+        let half = (r / round).acos();
+        let side = round * round * half - r * round * half.sin();
+        let want = bore - side * deep;
+        grade("one side, before", &body, want);
+        for turn in 0..2 {
+            let kept = boolean(
+                round_tripped(&body),
+                corner(turn, from, to),
+                BooleanOp::Intersect,
+            );
+            let kept = kept.unwrap().unwrap();
+            grade(&format!("one side, piece {turn}"), &kept, piece);
+            let cut = less(round_tripped(&body), corner(turn, from, to));
+            grade(&format!("one side, {turn} cut"), &cut, want - piece);
         }
     }
 }

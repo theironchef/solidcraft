@@ -519,7 +519,8 @@ pub trait ProtoBrep<O>: ProtoGeometry<O> + ProtoTopology<O> {
     /// operand's object the curve through `point` lies on. `None` unless
     /// `found` lies on another shell of the B-rep than `topo` (two solids touching
     /// there), across a back-to-back slit on the same shell, or where that shell touches
-    /// itself and `other` crosses `topo` (#40935), or when the point is not
+    /// itself and `other` crosses `topo` (#40935) or is an edge that ends what the other
+    /// operand covers of `topo` (#42143), or when the point is not
     /// on `topo` within `tolerance`; the default (an owner with no B-rep behind its
     /// handles) has no such classification.
     ///
