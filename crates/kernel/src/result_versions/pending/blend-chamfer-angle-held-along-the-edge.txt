@@ -1,0 +1,1 @@
+blend: a chamfer by distance and angle holds both all along an edge whose faces open and close, such as the slanted end of a shaft, and is refused where the angle does not fit all along (#43028)

@@ -46577,6 +46577,127 @@ fn a_closed_rim_of_one_edge_keeps_its_chamfer_setbacks_everywhere() {
     }
 }
 
+/// What a chamfer of `distance` along the flat, `angle` to it, takes off a shaft of radius
+/// `radius` whose end leans by `slant`, held all along the rim: its section at the wall's line at
+/// `phi` is the triangle between the flat, the plane that touches the wall there, and the chamfer.
+/// The volume under the flat is the flux of the depth below it, through the band of the wall and
+/// the ruled strip between the two feet (the flat itself has none), summed round the rim.
+fn slanted_rim_angle_chamfer(radius: f64, slant: f64, distance: f64, angle: f64) -> f64 {
+    const STEPS: u32 = 4000;
+    let normal = Vec3::new(slant.sin(), 0.0, slant.cos());
+    let feet = |phi: f64| {
+        let wall = Vec3::new(phi.cos(), phi.sin(), 0.0);
+        let rim = wall * radius - Vec3::new(0.0, 0.0, slant.tan() * radius * phi.cos());
+        let along = normal.cross(wall).unitize().unwrap();
+        // into the flat and down the wall, square to the rim's tangent
+        let (into, down) = (along.cross(normal) * -1.0, wall.cross(along) * -1.0);
+        let into = if into.dot(wall) > 0.0 {
+            into * -1.0
+        } else {
+            into
+        };
+        let down = if down.dot(normal) > 0.0 {
+            down * -1.0
+        } else {
+            down
+        };
+        let wedge = into.dot(down).acos();
+        let far = distance * angle.sin() / (wedge + angle).sin();
+        // on the wall's line at `phi`
+        let on_wall = rim + Vec3::new(0.0, 0.0, far / down.z);
+        (rim, on_wall - down * far + into * distance, on_wall)
+    };
+    let depth = |p: Vec3| -p.dot(normal);
+    let step = 2.0 * PI / f64::from(STEPS);
+    let mut volume = 0.0;
+    for i in 0..STEPS {
+        let (_, f0, w0) = feet(step * f64::from(i));
+        let (_, f1, w1) = feet(step * f64::from(i + 1));
+        let phi = step * (f64::from(i) + 0.5);
+        let (rim, f, w) = feet(phi);
+        let wall = Vec3::new(phi.cos(), phi.sin(), 0.0);
+        volume -= 0.5 * depth(w) * (rim.z - w.z) * radius * step * wall.dot(normal);
+        // Simpson's rule across the strip, exact for the product of its depth and its area
+        for (t, weight) in [(0.0, 1.0 / 6.0), (0.5, 4.0 / 6.0), (1.0, 1.0 / 6.0)] {
+            let run = (f1 - f0) * (1.0 - t) + (w1 - w0) * t;
+            let area = run.cross(w - f);
+            let area = if area.dot(wall) > 0.0 {
+                area * -1.0
+            } else {
+                area
+            };
+            volume -= weight * depth(f + (w - f) * t) * area.dot(normal);
+        }
+    }
+    volume
+}
+
+/// #43028: a distance and an angle hold all round a shaft's slanted end, as two distances do. One
+/// offset for the whole rim made another chamfer of them where the end turns the wedge: 41 % too
+/// little came off at a slant of 10 degrees, and the more the end slanted the further it was off.
+#[test]
+fn a_distance_and_an_angle_hold_round_a_slanted_end() {
+    let shaft = |slant: f64| {
+        use solidcore_ops::boolean::boolean;
+        let shaft = make_cylinder([0.0, 0.0, -60.0], 20.0, 120.0).unwrap();
+        let above = make_box([-200.0, -200.0, 0.0], [400.0, 400.0, 400.0]).unwrap();
+        above.transform(&turn_about(1, slant)).unwrap();
+        let body = boolean(shaft, above, solidcore_ops::BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let order = body.own_order();
+        // the rim leaves the plane z = 0 only along x
+        let rim: Vec<usize> = body
+            .edge_samples(&order, &[0.25, 0.5, 0.75])
+            .unwrap()
+            .iter()
+            .enumerate()
+            .filter(|(_, at)| {
+                at.iter().all(|p| {
+                    let off = p[0] * slant.to_radians().sin() + p[2] * slant.to_radians().cos();
+                    off.abs() < 1e-6 && (p[0].hypot(p[1]) - 20.0).abs() < 1e-6
+                })
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert!(!rim.is_empty());
+        (body, rim)
+    };
+    let chamfer = |body: &Body, rim: &[usize], slant: f64, distance: f64, angle: f64| {
+        let end = [slant.to_radians().sin(), 0.0, slant.to_radians().cos()];
+        chamfer_sides_facing(
+            body,
+            rim,
+            distance,
+            ChamferSecond::Angle(angle.to_radians()),
+            end,
+        )
+    };
+    all_fixes();
+    for (slant, distance, angle) in [(1.0, 2.0, 30.0), (10.0, 2.0, 30.0), (10.0, 2.0, 60.0)] {
+        let case = format!("slant {slant}, {distance} mm, {angle} degrees");
+        let (body, rim) = shaft(slant);
+        let whole = volume(&body);
+        chamfer(&body, &rim, slant, distance, angle).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert!(body.check(CheckLevel::All).unwrap().is_valid(), "{case}");
+        let off = whole - volume(&body);
+        let want =
+            slanted_rim_angle_chamfer(20.0, slant.to_radians(), distance, angle.to_radians());
+        assert!(rel(off, want) < 1e-5, "{case}: {off}, not {want}");
+    }
+    // The faces open to 140 degrees where the end is lowest: 60 degrees does not fit there, and
+    // no chamfer of it goes all round. Refused, and the shaft stays as it was.
+    let (body, rim) = shaft(50.0);
+    let whole = volume(&body);
+    match chamfer(&body, &rim, 50.0, 2.0, 60.0) {
+        Err(Error::ChamferAngleTooLarge { largest, .. }) => {
+            assert!((largest.to_degrees() - 40.0).abs() < 1e-3, "{largest}");
+        }
+        other => panic!("60 degrees: {other:?}"),
+    }
+    assert_eq!(volume(&body), whole, "refused, yet changed");
+}
+
 /// A cancel while the chamfer through a bore is cut stands: the chamfer returns `Cancelled` and
 /// nothing polls the token after the poll that cancelled it (the executives are not run after
 /// the cone's cut was cancelled). The poll to cancel at is half of those the whole chamfer

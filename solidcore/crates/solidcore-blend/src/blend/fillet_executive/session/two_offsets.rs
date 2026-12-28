@@ -831,6 +831,59 @@ fn note_narrow_rim(
     Ok(())
 }
 
+/// The refusal of a chamfer of `edge` that folds over itself along it, noted in `error` so the
+/// caller can say so.
+fn folds_along(
+    error: &mut crate::blend::fillet_executive::p3::ErrorInfo<FilletObject>,
+    edge: EdgeId,
+) -> SolidError {
+    use crate::blend::fillet_executive::NoRoomReason;
+
+    error.note_edge_error(
+        Some(FilletObject::Topology(
+            FilletBody::Target,
+            EntityRef::Edge(edge),
+        )),
+        FilStatus::Failure,
+        FilletErrorType::NoRoom,
+        Some("Fillet Error: the chamfer folds over itself along its edge"),
+    );
+    error.no_room = Some(NoRoomReason::BallsFold);
+    SolidError::blend_at(
+        OP_ALONG,
+        crate::error::blend::BlendFailure::NoRoom(NoRoomReason::OffsetFolds),
+        EntityRef::Edge(edge),
+    )
+}
+
+/// How far a setback of an angle's chamfer built with one offset may be from the one asked, as a
+/// part of it ([`far_from_the_angle`]).
+const ANGLE_KEPT: f64 = 0.1;
+
+/// The first edge of `read`, wedges along a chain each with its edge, at whose wedge the chamfer
+/// `size` (a distance and an angle) built with the one offset it has at `wedge` has a setback
+/// further than [`ANGLE_KEPT`] from the one the size asks for there. `None` where it keeps them,
+/// or the size has no offsets at `wedge`.
+fn far_from_the_angle(size: ChamferSize, wedge: f64, read: &[(EdgeId, f64)]) -> Option<EdgeId> {
+    let offsets = ChamferDefinition::new(size, wedge)
+        .and_then(|c| c.offsets())
+        .ok()?;
+    let far = |w: f64| {
+        let (Ok(asked), Ok(made)) = (
+            ChamferDefinition::new(size, w),
+            ChamferDefinition::of_offsets(offsets, w),
+        ) else {
+            return true;
+        };
+        asked
+            .setbacks()
+            .into_iter()
+            .zip(made.setbacks())
+            .any(|(asked, made)| (made - asked).abs() > ANGLE_KEPT * asked)
+    };
+    read.iter().find(|&&(_, w)| far(w)).map(|&(id, _)| id)
+}
+
 /// The wedge a chamfer of setbacks `setbacks` is measured at, on a chain measured at `narrowest`
 /// whose faces open to `widest`: `narrowest`, or the least wedge past it at which no station
 /// folds. Measured at `a`, the setback along a face at wedge `w` is `(d_1 - d_2 cos a + (d_2 -
@@ -2306,14 +2359,13 @@ impl FilletSession<'_> {
                             )
                         })
                     }),
-                    // a distance and an angle, between planes whose wedges ask for different
-                    // offsets: both held at every station of the edges between them (#37076),
-                    // where the angle fits every edge. The offset on the distance's face may be
-                    // 0 or negative (`HeldAngle`: an angle at or below a wall's lean)
+                    // a distance and an angle: both held at every station too, of the edges
+                    // between planes whose wedges ask for different offsets (#37076) and of an
+                    // edge whose own wedge varies (a shaft's slanted end, #43028), where the
+                    // angle fits every edge. The offset on the distance's face may be 0 or
+                    // negative (`HeldAngle`: an angle at or below a wall's lean)
                     ChamferSize::DistanceAngle { .. } => {
                         !conic
-                            && conflicting_planes
-                            && !super::open_chains_one_offset()
                             && on_chain.iter().all(|&other| {
                                 wedges.get(other).copied().is_some_and(|w| {
                                     matches!(
@@ -2325,7 +2377,9 @@ impl FilletSession<'_> {
                     }
                     ChamferSize::Chord(_) => false,
                 };
-            let mut varying_chain = conflicting_planes;
+            let by_angle = matches!(size, ChamferSize::DistanceAngle { .. });
+            let one_offset = super::open_chains_one_offset();
+            let mut varying_chain = conflicting_planes && !(by_angle && one_offset);
             if !conic
                 && equal_chamfer
                 && !varying_chain
@@ -2367,7 +2421,9 @@ impl FilletSession<'_> {
             // closed edge, or of two mirror-image arcs, #36151): its widest wedge is compared
             // too, as its ends and middle can all lie where it is narrowest.
             let closed = closed_unanchored.get(index).copied().unwrap_or(false);
-            if !conic && equal_chamfer && !varying_chain && !super::open_chains_one_offset() {
+            // With one offset asked for, only whether an angle is kept all along is read.
+            let read_angle = by_angle && !conflicting_planes;
+            if !conic && equal_chamfer && !varying_chain && (read_angle || !one_offset) {
                 let tol = 0.5 * target.tolerance();
                 let mut low = [f64::INFINITY; 2];
                 let mut high = [f64::NEG_INFINITY; 2];
@@ -2377,6 +2433,12 @@ impl FilletSession<'_> {
                 // the offsets' meeting point lies on a face (#31223: no ball touches both feet).
                 // The chain keeps its one offset there, as before.
                 let mut runs_out = false;
+                // a held angle's offset on the distance's face may be 0 or negative, as above
+                let holds = |r: f64| r > 0.0 || (by_angle && r.is_finite());
+                // the first edge with a wedge the angle does not fit beside
+                let mut too_wide: Option<EdgeId> = None;
+                // the wedges read, each with its edge
+                let mut read: Vec<(EdgeId, f64)> = Vec::new();
                 // COMPROMISE (T-7073): a chain that shares a face with another blend of the call
                 // near enough for their bands to meet, other than at a corner of both, keeps its
                 // one offset, as before. The check that bands sharing a face stay apart
@@ -2416,7 +2478,7 @@ impl FilletSession<'_> {
                         // a planar edge's wedge is its middle's all along it
                         if let Some(w) = wedges.get(other).copied() {
                             match ChamferDefinition::new(size, w).and_then(|c| c.offsets()) {
-                                Ok([r, r2]) if r > 0.0 && r2 > 0.0 => {
+                                Ok([r, r2]) if holds(r) && r2 > 0.0 => {
                                     low[0] = low[0].min(r);
                                     high[0] = high[0].max(r);
                                     low[1] = low[1].min(r2);
@@ -2440,12 +2502,16 @@ impl FilletSession<'_> {
                     }
                     let mut samples =
                         wedge_samples(k, target, id, size, wedges.get(other).copied())?;
-                    if closed && samples.len() > 1 {
+                    if (closed || by_angle) && samples.len() > 1 {
                         samples.extend(widest_wedge(k, target, id, size)?);
                     }
                     for w in samples {
+                        if by_angle && ChamferDefinition::new(size, w).is_err() {
+                            too_wide.get_or_insert(id);
+                        }
+                        read.push((id, w));
                         match ChamferDefinition::new(size, w).and_then(|c| c.offsets()) {
-                            Ok([r, r2]) if r > 0.0 && r2 > 0.0 => {
+                            Ok([r, r2]) if holds(r) && r2 > 0.0 => {
                                 low[0] = low[0].min(r);
                                 high[0] = high[0].max(r);
                                 low[1] = low[1].min(r2);
@@ -2455,7 +2521,27 @@ impl FilletSession<'_> {
                         }
                     }
                 }
-                if !runs_out
+                // No chamfer of the angle exists where the faces open past its room, and one
+                // offset would make another angle all along the edge, unsaid (#43028): refused
+                // with the largest angle that fits. A chain that runs out into a tangent end
+                // opens past any angle there, and keeps its one offset.
+                if let Some(id) = too_wide {
+                    if let Some(w) = widest_wedge(k, target, id, size)? {
+                        if w < crate::math::PI - TANGENCY
+                            && ChamferDefinition::new(size, w).is_err()
+                        {
+                            return Err(refused_size(id, size, w));
+                        }
+                    }
+                }
+                // Tried again with one offset, an angle's chamfer is another one where the wedge
+                // turns far from the measured one: refused there, not built unsaid.
+                if read_angle && one_offset && !runs_out {
+                    if let Some(id) = far_from_the_angle(size, wedge, &read) {
+                        return Err(folds_along(&mut self.executive.error, id));
+                    }
+                }
+                if !(runs_out || one_offset)
                     && low.iter().all(|v| v.is_finite())
                     && high.iter().all(|v| v.is_finite())
                     && (high[0] - low[0] > tol || high[1] - low[1] > tol)
@@ -2612,13 +2698,7 @@ impl FilletSession<'_> {
                 let tol = 8.0 * edge::tolerance(target, id)? * self.executive.tolerance_factor;
                 let uses = if on_second { [u1, u0] } else { [u0, u1] };
                 if held_strip_folds(k, target, id, uses, (distance, angle), tol)? {
-                    return Err(SolidError::blend_at(
-                        OP_ALONG,
-                        crate::error::blend::BlendFailure::NoRoom(
-                            crate::blend::fillet_executive::NoRoomReason::OffsetFolds,
-                        ),
-                        EntityRef::Edge(id),
-                    ));
+                    return Err(folds_along(&mut self.executive.error, id));
                 }
             }
             // a setback is how far a rail lies from the edge along its face, whether it was
