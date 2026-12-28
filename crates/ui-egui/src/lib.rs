@@ -379,6 +379,8 @@ pub mod pen_detection;
 pub mod pen_offer;
 pub(crate) mod pen_wheel;
 pub mod pencil;
+pub mod personal_plastic_rules;
+pub mod personal_rules;
 pub mod personal_sheet_rules;
 pub(crate) mod pick_index;
 pub(crate) mod pick_policy;

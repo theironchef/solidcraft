@@ -364,3 +364,150 @@ fn optional_field_hints_have_messages() {
         assert_ne!(ja.label(hint), hint, "`{hint}` has a Japanese message");
     }
 }
+
+/// A design in `units` whose profile has the personal rules `library` (#26238), with Manage Plastic
+/// Rules open and its Personal rules section unfolded.
+fn rule_manager(units: &str, library: &crate::personal_plastic_rules::Library) -> crate::scenario::Harness {
+    let mut h = crate::scenario::Harness::new();
+    h.app.home.open = false;
+    if units != "mm" {
+        h.app.run("document.units", json!({ "units": units })).unwrap();
+    }
+    h.app.preferences.personal_plastic_rules = library.clone();
+    open_rule_manager(&mut h);
+    h
+}
+
+fn open_rule_manager(h: &mut crate::scenario::Harness) {
+    h.app.start("plastic.manage_rules");
+    h.frames(4);
+    // Opened again, the section is as it was left.
+    if h.widget("Save new").is_none() {
+        h.step(&json!({"click":{"handle":"dialog:section:sheet.personal_rules.title"}})).unwrap();
+        h.frames(4);
+    }
+}
+
+/// The manager's values: the material, then `PlasticRule::fields`.
+fn rule_values(h: &mut crate::scenario::Harness) -> &mut Vec<String> {
+    match &mut h.app.dialog.as_mut().expect("the rule manager is open").kind {
+        Kind::Plastic(Pl::Rules { values, .. }) => values,
+        _ => panic!("expected Manage Plastic Rules"),
+    }
+}
+
+fn name_personal_rule(h: &mut crate::scenario::Harness, button: &str, name: &str) {
+    h.frames(4);
+    h.step(&json!({ "widget": button })).unwrap();
+    h.step(&json!({"click":{"handle":"dialog:sheet.personal_rules.name"}})).unwrap();
+    h.step(&json!({"key":"A","cmd":true})).unwrap();
+    h.step(&json!({ "text": name })).unwrap();
+    h.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
+    h.frames(2);
+}
+
+fn choose_personal_rule(h: &mut crate::scenario::Harness, name: &str) {
+    h.step(&json!({"click":{"handle":"dialog:sheet.personal_rules.rule"}})).unwrap();
+    h.step(&json!({"click":{"handle":format!("dialog:sheet.personal_rules.rule:{name}")}})).unwrap();
+    h.frames(4);
+}
+
+fn personal_rules(h: &crate::scenario::Harness) -> Value {
+    serde_json::to_value(&h.app.preferences.personal_plastic_rules).unwrap()
+}
+
+/// #26238: a rule made in one design was missing in the next one. Saved as a personal rule it is
+/// offered in every design, with the same sizes in inches, and only OK adds it to the design.
+#[test]
+fn a_personal_plastic_rule_is_offered_in_other_designs() {
+    let mut h = rule_manager("mm", &Default::default());
+    let typed = ["PETG", "2", "0.5 * Thickness", "0.1", "1 mm", "Thickness + 0.5", "0.15 * Thickness", "3", "3.5 mm", "1.2 mm", "0.5 deg"];
+    *rule_values(&mut h) = typed.map(String::from).to_vec();
+    name_personal_rule(&mut h, "Save new", "PETG 2mm");
+    let saved = json!([{"name":"PETG 2mm","material":"PETG","thickness":"2 mm","nominal_radius":"0.5 * Thickness","clearance":"0.1 mm",
+        "knife_edge":"1 mm","reveal_height":"Thickness + 0.5 mm","thickness_variation":"0.15 * Thickness","draft":"3",
+        "max_thickness":"3.5 mm","min_thickness":"1.2 mm","min_draft":"0.5 deg"}]);
+    assert_eq!(personal_rules(&h), saved);
+    assert!(h.app.session.doc.plastic.is_empty(), "saving a personal rule is a preference, not a design change");
+
+    let mut other = rule_manager("in", &h.app.preferences.personal_plastic_rules);
+    choose_personal_rule(&mut other, "PETG 2mm");
+    assert!(other.app.session.doc.plastic.is_empty(), "picking a personal rule changes nothing in the design");
+    other.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
+    other.frames(4);
+    let doc = &other.app.session.doc;
+    let rule = doc.plastic.rules.iter().find(|r| r.name == "PETG 2mm").expect("OK adds the rule to the design");
+    assert_eq!((rule.material.as_str(), doc.plastic.active.as_ref()), ("PETG", None), "Active rule is off until turned on");
+    let v = doc.plastic_values(&doc.param_values().0, rule).unwrap();
+    for (got, want) in [
+        (v.thickness, 2.0),
+        (v.nominal_radius, 1.0),
+        (v.clearance, 0.1),
+        (v.knife_edge, 1.0),
+        (v.reveal_height, 2.5),
+        (v.thickness_variation, 0.3),
+        (v.draft.to_degrees(), 3.0),
+        (v.max_thickness, 3.5),
+        (v.min_thickness, 1.2),
+        (v.min_draft.to_degrees(), 0.5),
+    ] {
+        assert!((got - want).abs() < 1e-9, "{got}, expected {want}: {v:?}");
+    }
+}
+
+/// A rule of an inch design keeps its inches, also for a number typed before the design's unit
+/// changed; the design's rule of the same name is updated, not added again.
+#[test]
+fn a_personal_plastic_rule_keeps_its_units_and_updates_the_designs_rule_of_its_name() {
+    let mut h = rule_manager("mm", &Default::default());
+    h.app.dialog = None;
+    h.app.run("plastic.manage_rules", json!({"name":"Shop","thickness":"1.5 mm","clearance":"Thickness / 10 + 0.1","active":true})).unwrap();
+    h.app.run("document.units", json!({ "units": "in" })).unwrap();
+    open_rule_manager(&mut h);
+    rule_values(&mut h)[2] = "0.02".into();
+    name_personal_rule(&mut h, "Save new", "Shop");
+    let saved = personal_rules(&h);
+    assert_eq!([&saved[0]["thickness"], &saved[0]["nominal_radius"]], [&json!("1.5 mm"), &json!("0.02 in")]);
+    assert_eq!(saved[0]["clearance"], "Thickness / 10 + 0.1 mm", "typed in millimetres");
+
+    let mut other = rule_manager("mm", &h.app.preferences.personal_plastic_rules);
+    other.app.dialog = None;
+    other.app.run("plastic.manage_rules", json!({"name":"Shop","thickness":"9 mm","active":true})).unwrap();
+    other.app.run("plastic.manage_rules", json!({"name":"Last","thickness":"8 mm"})).unwrap();
+    open_rule_manager(&mut other);
+    choose_personal_rule(&mut other, "Shop");
+    other.step(&json!({"click":{"handle":"dialog:ok"}})).unwrap();
+    other.frames(4);
+    let doc = &other.app.session.doc;
+    assert_eq!((doc.plastic.rules.len(), doc.plastic.active.as_deref()), (2, Some("Shop")));
+    let v = doc.plastic_values(&doc.param_values().0, &doc.plastic_rule("Shop").unwrap()).unwrap();
+    assert!((v.thickness - 1.5).abs() < 1e-9 && (v.nominal_radius - 0.508).abs() < 1e-9 && (v.clearance - 0.25).abs() < 1e-9, "{v:?}");
+}
+
+#[test]
+fn personal_plastic_rules_are_changed_renamed_and_deleted_without_touching_the_design() {
+    let mut h = rule_manager("mm", &Default::default());
+    name_personal_rule(&mut h, "Save new", "Mine");
+    assert_eq!(personal_rules(&h)[0]["thickness"], "1.5 mm", "the library rule the manager opens with");
+    // Values the design could not use are refused with a message, and the prompt stays.
+    rule_values(&mut h)[1] = "-1".into();
+    name_personal_rule(&mut h, "Save new", "Bad");
+    assert_eq!(personal_rules(&h).as_array().unwrap().len(), 1);
+    assert!(crate::personal_plastic_rules::name_prompt_open(h.app.dialog.as_ref()));
+    assert!(h.widget(crate::tr!("plastic.personal_rules.invalid_values")).is_some());
+    h.step(&json!({"click":{"handle":"dialog:cancel"}})).unwrap();
+    h.frames(2);
+    rule_values(&mut h)[1] = "2.5".into();
+    h.frames(4);
+    h.step(&json!({"click":{"handle":"dialog:sheet.personal_rules:overwrite"}})).unwrap();
+    h.frames(2);
+    assert_eq!(personal_rules(&h)[0]["thickness"], "2.5 mm");
+    name_personal_rule(&mut h, "Rename", "Ours");
+    assert_eq!(personal_rules(&h)[0]["name"], "Ours");
+    h.step(&json!({"widget":"Delete"})).unwrap();
+    h.frames(1);
+    h.step(&json!({"widget":"Confirm delete"})).unwrap();
+    h.frames(2);
+    assert_eq!(personal_rules(&h), json!([]));
+    assert!(h.app.session.doc.plastic.is_empty(), "the design never changed");
+}

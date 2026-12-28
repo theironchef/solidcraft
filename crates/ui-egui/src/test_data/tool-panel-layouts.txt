@@ -7,7 +7,7 @@ dialogs_assembly.rs::timeline_joint_rows 6
 # A separate naming modal edits the library entry.
 hole_presets.rs::name_prompt 3
 # A separate naming modal edits the library entry.
-personal_sheet_rules.rs::name_prompt 3
+personal_rules.rs::name_prompt 3
 # The weld symbol is a pinned interactive diagram.
 weld_panel/chrome.rs::symbol_band 1
 # The standalone weld specimen hosts a header, scroll area and footer for layout verification.

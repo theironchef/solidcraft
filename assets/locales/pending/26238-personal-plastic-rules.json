@@ -1,0 +1,32 @@
+{
+  "en": {
+    "plastic.personal_rules.invalid_values": "Complete the rule's values: each must work out in this design, with a positive thickness and nothing negative."
+  },
+  "ar": {
+    "plastic.personal_rules.invalid_values": "أكمل قيم القاعدة: يجب أن تُحسب كل قيمة في هذا التصميم، بسماكة موجبة ودون أي قيمة سالبة."
+  },
+  "de": {
+    "plastic.personal_rules.invalid_values": "Vervollständigen Sie die Werte der Regel: Jeder muss sich in diesem Entwurf berechnen lassen, mit positiver Dicke und ohne negative Werte."
+  },
+  "es": {
+    "plastic.personal_rules.invalid_values": "Complete los valores de la regla: cada uno debe poder calcularse en este diseño, con un espesor positivo y sin valores negativos."
+  },
+  "fr": {
+    "plastic.personal_rules.invalid_values": "Complétez les valeurs de la règle : chacune doit pouvoir être calculée dans cette conception, avec une épaisseur positive et aucune valeur négative."
+  },
+  "he": {
+    "plastic.personal_rules.invalid_values": "יש להשלים את ערכי הכלל: כל ערך צריך להיות ניתן לחישוב בתכן זה, עם עובי חיובי וללא ערכים שליליים."
+  },
+  "ja": {
+    "plastic.personal_rules.invalid_values": "ルールの値をすべて入力してください。各値はこのデザインで計算でき、厚さは正の値で、負の値は使えません。"
+  },
+  "nl": {
+    "plastic.personal_rules.invalid_values": "Vul de waarden van de regel aan: elke waarde moet in dit ontwerp uitwerkbaar zijn, met een positieve dikte en geen negatieve waarden."
+  },
+  "vi": {
+    "plastic.personal_rules.invalid_values": "Hãy điền đủ các giá trị của quy tắc: mỗi giá trị phải tính được trong thiết kế này, với độ dày dương và không có giá trị âm."
+  },
+  "zh": {
+    "plastic.personal_rules.invalid_values": "请填写完整的规则值：每个值都必须能在此设计中计算，厚度为正，且没有负值。"
+  }
+}

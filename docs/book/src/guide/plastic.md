@@ -14,6 +14,26 @@ MODEL → CREATE lists the plastic enclosure features:
 Plastic Rules are in MANAGE → RULES. Rib and web in MODEL → CREATE complete the set. These features are checked against
 hand-computed geometry.
 
+## Plastic Rules in every design
+
+A rule is saved in its design, and a new design starts with the six library rules only. To use a
+rule of your own in every design, keep it as a **personal rule**, saved in your profile: open
+**Personal rules** at the top of Plastic Rules.
+
+- **Save new** keeps the material and the values the manager shows under a name. A bare number is
+  saved with the design's unit, so the rule gives the same walls in a millimetre or an inch
+  design. `Thickness` and other expressions are kept as typed, and are worked out in the design
+  the rule is used in.
+- Picking a personal rule fills the manager with it: the design's rule of that name, or else a new
+  rule. **OK** adds it to the design (or updates that rule); picking alone changes nothing. Turn
+  on **Active rule** to use it for the bodies without a rule of their own.
+- The save icon beside the box saves the manager's values over the picked personal rule.
+  **Rename** and **Delete** change the personal rule only, never the rules already in designs.
+
+A design keeps its own copy of each rule it uses, so it builds the same on a computer without
+your personal rules. The profile keeps up to 64 of them, apart from the personal
+[sheet metal rules](sheet-metal.md).
+
 ## Lip / Groove
 
 A lip is a thin band raised along the rim of an open case. The groove is the matching band cut

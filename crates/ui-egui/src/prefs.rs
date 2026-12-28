@@ -9088,6 +9088,37 @@ mod tests {
         assert!(other.session.doc.sheet.rules.is_empty(), "a personal rule is not a rule of the design");
     }
 
+    /// #26238: rows that don't read are dropped alone, a newer version's values are kept, and no page
+    /// reset discards the rules.
+    #[test]
+    fn personal_plastic_rules_keep_good_rows_and_survive_page_resets() {
+        use serde_json::json;
+        let row = |name: &str| {
+            json!({"name":name,"material":"PETG","thickness":"2 mm","nominal_radius":"0.5 * Thickness","clearance":"0.1 mm","knife_edge":"1 mm",
+                "reveal_height":"0.5 mm","thickness_variation":"0.15 * Thickness","draft":"2 deg","max_thickness":"3.5 mm",
+                "min_thickness":"1.2 mm","min_draft":"0.5 deg"})
+        };
+        let mut empty = row("Empty");
+        empty["draft"] = json!(" ");
+        let mut newer = row("Newer");
+        newer["shrinkage"] = json!("0.4 %");
+        let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        let rows = json!([null, row("PETG 2mm"), empty, row("petg 2MM"), {"name":"incomplete"}, newer]);
+        app.preferences = super::lenient(&json!({"length_decimals":4,"personal_plastic_rules":rows}));
+        assert_eq!(app.preferences.length_decimals, 4);
+        let expected = json!([row("PETG 2mm"), newer]);
+        assert_eq!(serde_json::to_value(&app.preferences.personal_plastic_rules).unwrap(), expected);
+        for page in 0..super::PAGES.len() {
+            super::reset_preferences(&mut app.preferences, page);
+        }
+        let mut other = crate::SolveApp::new(solidcraft_engine::Session::default(), crate::Services::default());
+        other.load_prefs(&app.prefs());
+        assert_eq!(serde_json::to_value(&other.preferences.personal_plastic_rules).unwrap(), expected);
+        assert!(other.session.doc.plastic.is_empty(), "a personal rule is not a rule of the design");
+        let corrupt = super::lenient(&json!({"length_decimals":3,"personal_plastic_rules":{"unexpected":true}}));
+        assert_eq!((corrupt.length_decimals, serde_json::to_value(corrupt.personal_plastic_rules).unwrap()), (3, json!([])));
+    }
+
     /// The library places are saved and read back, survive every page reset, and keep the rows
     /// that read when one doesn't; a list over the cap is cut on load.
     #[test]

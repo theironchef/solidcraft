@@ -325,8 +325,28 @@ fn rule_length_display(doc: &solidcraft_engine::doc::Document, expr: &str) -> St
     crate::length_input::stored(doc, expr)
 }
 
+/// The manager's `values` (the material, then the rule's fields) as they go to the design. The exact
+/// authored expressions of `base`, the rule shown, are kept for fields that the user did not change.
+/// This also keeps built-in presets from turning into overrides just by opening OK.
+pub(crate) fn authored_values(doc: &solidcraft_engine::doc::Document, base: Option<&PlasticRule>, values: &[String]) -> Vec<String> {
+    let mut authored = values.to_vec();
+    if let Some(base) = base {
+        for (index, (_, original, kind)) in base.fields().iter().enumerate() {
+            if *kind == ValueKind::Length
+                && let Some(value) = authored.get_mut(index + 1)
+                && *value == rule_length_display(doc, original)
+            {
+                // Legacy bare lengths are stored in millimetres. Keep
+                // the explicit unit at the command boundary in an inch document.
+                *value = crate::length_input::stored(doc, original);
+            }
+        }
+    }
+    authored
+}
+
 /// The rule's value fields, in the order `PlasticRule::fields` gives them.
-fn rule_keys() -> Vec<&'static str> {
+pub(crate) fn rule_keys() -> Vec<&'static str> {
     PlasticRule::library().first().map(|r| r.fields().iter().map(|(k, _, _)| *k).collect()).unwrap_or_default()
 }
 
@@ -400,21 +420,7 @@ pub fn commands(app: &SolveApp, k: &Pl, inputs: &[SelInput], extra: &Map<String,
         }
         Pl::Rules { pick, name, values, active, .. } => {
             let rules = app.session.doc.plastic_rules();
-            // Preserve exact authored expressions for fields that the user did not change.
-            // This also keeps built-in presets from turning into overrides just by opening OK.
-            let mut authored = values.clone();
-            if let Some(base) = rules.get(*pick).or(rules.first()) {
-                for (index, (_, original, kind)) in base.fields().iter().enumerate() {
-                    if *kind == ValueKind::Length
-                        && let Some(value) = authored.get_mut(index + 1)
-                        && *value == rule_length_display(&app.session.doc, original)
-                    {
-                        // Legacy bare lengths are stored in millimetres. Keep
-                        // the explicit unit at the command boundary in an inch document.
-                        *value = crate::length_input::stored(&app.session.doc, original);
-                    }
-                }
-            }
+            let authored = authored_values(&app.session.doc, rules.get(*pick).or(rules.first()), values);
             let fields = std::iter::once("material").chain(rule_keys()).zip(&authored);
             let p = crate::rule_editor::params(rules.get(*pick).map(|r| r.name.as_str()), name, *active, fields)?;
             ("plastic.manage_rules", p)

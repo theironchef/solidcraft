@@ -134,6 +134,9 @@ macro_rules! unpaged_preferences {
             /// A pen has no identity to remember, so it is offered once. Kept when settings are reset, like
             /// `space_mouse_offered`.
             pen_offered: bool = false;
+            /// Personal Plastic Rules, offered by the rule manager of every design in this profile
+            /// (#26238). No page reset discards them.
+            personal_plastic_rules: crate::personal_plastic_rules::Library = crate::personal_plastic_rules::Library::default();
             /// Personal Sheet Metal Rules, offered by the rule manager of every design in this profile
             /// (#9346). No page reset discards this user-authored library.
             personal_sheet_rules: crate::personal_sheet_rules::Library = crate::personal_sheet_rules::Library::default();

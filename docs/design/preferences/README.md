@@ -111,7 +111,7 @@ Each control row is `Label | control | edits | default | hover | figure | notes`
 ## Controls with no board
 
 Settings present in the code with no control on any board (not to be added by this redesign):
-`parameters_apply_live` (Parameters apply live) and `personal_sheet_rules`. Settings that exist
+`parameters_apply_live` (Parameters apply live), `personal_plastic_rules` and `personal_sheet_rules`. Settings that exist
 only for other features and sit on no Preferences page (`render_*`, `save_mesh_*`, `view_dxf_*`,
 `send_slicer`, `custom_slicers`, `easyprint_consent`, `update` and similar memos) are also not on
 the boards.
