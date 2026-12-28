@@ -26768,7 +26768,7 @@ mod tests {
         let word = |p: &[u8], at: usize| <[u8; 4]>::try_from(&p[at..at + 4]).unwrap();
         let colour = |p: &[u8], at: usize| scene.palette.get(crate::gpu::PaletteIndex(u32::from_le_bytes(word(p, at)))).unwrap();
         let placement = |p: &[u8]| (p[..48].try_into().unwrap(), [48, 52, 56].map(|at| colour(p, at)), word(p, 60));
-        scene.instanced.iter().map(|m| m.instances.chunks_exact(crate::gpu::INSTANCE_SIZE).map(placement).collect()).collect()
+        scene.instanced.iter().map(|m| m.instances.as_chunks::<{ crate::gpu::INSTANCE_SIZE }>().0.iter().map(|p| placement(p)).collect()).collect()
     }
 
     /// A zoom that makes the copies of a part too thin for their edges, or gives them their edges

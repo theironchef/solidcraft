@@ -852,8 +852,8 @@ impl InstancedMesh {
         // After the move's twelve numbers and the colour.
         let words =
             usize::try_from(row).ok().and_then(|row| row.checked_mul(INSTANCE_SIZE)).and_then(|at| self.instances.get_mut(at..)?.get_mut(52..60));
-        for (word, index) in words.into_iter().flat_map(|w| w.chunks_exact_mut(4)).zip([edge, hidden]) {
-            word.copy_from_slice(&index.0.to_le_bytes());
+        for (word, index) in words.into_iter().flat_map(|w| w.as_chunks_mut::<4>().0).zip([edge, hidden]) {
+            *word = index.0.to_le_bytes();
         }
     }
 
