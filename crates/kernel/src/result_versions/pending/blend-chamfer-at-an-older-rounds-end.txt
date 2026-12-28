@@ -1,0 +1,1 @@
+blend: a chamfer beside a tab that starts exactly at an older round's end runs up to that round carried on, where a patch on the flat top left it up to 7 % too small (#42062)

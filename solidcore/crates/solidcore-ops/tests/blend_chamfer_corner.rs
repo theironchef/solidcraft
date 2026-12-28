@@ -4443,3 +4443,54 @@ fn an_inside_corner_s_round_leaves_a_duct_between_its_foot_chamfers_open() {
     let added = b.volume(1e-12).unwrap() - before;
     assert!((added - want).abs() < 1e-6, "{added} vs {want}");
 }
+
+/// A plate 20 x 40 x 30, its top edge along x at `y = 0` rounded `r`, and a tab `r` thick on its
+/// side `x = 20`, level with its top, from exactly the round's end (`y = r`). `d` fills the
+/// upright corner between tab and plate. The fill stands under the round carried on past the
+/// plate's side: at a depth `u` before the tab it is `d - u` wide and its top is `r - sqrt(r^2 -
+/// u^2)` lower, so it holds `int_0^d (d - u) sqrt(r^2 - u^2) du`, that is
+/// `d / 2 (d sqrt(r^2 - d^2) + r^2 asin(d / r)) - (r^3 - (r^2 - d^2)^(3/2)) / 3`.
+/// (SolidCraft #42062: the end took the flat top's plane instead, with a patch down to the round,
+/// and up to 7 % of the fill was missing.) The second plate is the first one's mirror image.
+#[test]
+fn a_chamfer_beside_a_tab_at_an_older_round_s_end_ends_on_that_round() {
+    for (r, d) in [
+        (2.0, 1.0),
+        (2.0, 1.5),
+        (2.0, 1.9),
+        (3.0, 2.0),
+        (5.0, 2.0),
+        (5.0, 4.0),
+    ] {
+        let root: f64 = det::sqrt(r * r - d * d);
+        let want = d / 2.0 * (d * root + r * r * det::asin(d / r))
+            - (r * r * r - root * root * root) / 3.0;
+        for mirrored in [false, true] {
+            let y = |y: f64| if mirrored { 40.0 - y } else { y };
+            let plate = make_box([0.0; 3], [20.0, 40.0, 30.0]).unwrap();
+            let top = edge_at(&plate, [10.0, y(0.0), 30.0]);
+            blend(&plate, Blend::Round, &[top], &[r], &[], Corners::Filled).unwrap();
+            let (from, to) = (y(r).min(y(20.0)), y(r).max(y(20.0)));
+            let tab = make_box([20.0, from, 30.0 - r], [5.0, to - from, r]).unwrap();
+            let body = solidcore_ops::boolean::boolean(
+                plate,
+                tab,
+                solidcore_ops::boolean::BooleanOp::Union,
+            )
+            .unwrap()
+            .unwrap();
+            let before = body.volume(1e-10).unwrap();
+            let faces = body.counts().unwrap()[0];
+            let edge = edge_at(&body, [20.0, y(r), 30.0 - r / 2.0]);
+            blend(&body, Blend::Chamfer, &[edge], &[d], &[], Corners::Filled).unwrap();
+            let added = body.volume(1e-10).unwrap() - before;
+            assert!(
+                (added - want).abs() < 1e-5,
+                "r {r} d {d} mirrored {mirrored}: {added} vs {want}"
+            );
+            // the chamfer and its end on the round carried on
+            assert_eq!(body.counts().unwrap()[0], faces + 2);
+            assert!(body.check(CheckLevel::All).unwrap().is_valid());
+        }
+    }
+}

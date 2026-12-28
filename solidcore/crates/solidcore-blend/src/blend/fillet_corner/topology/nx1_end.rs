@@ -2734,12 +2734,30 @@ impl FilletCorner {
                                 // end, lies on the end face's surface only if the edge leaves the
                                 // vertex in it: on the first face's surface, picked whatever, the
                                 // cap was left off the result, refused as no closed solid (#17617,
-                                // WR-783). Where both or neither leave so, the first, as upstream.
+                                // WR-783). Where both or neither leave so, the first, as upstream,
+                                // unless a chamfer's second one alone, continued as itself past its
+                                // face, holds the other side edge: an older round whose end line
+                                // a tab's top edge runs on from. The chamfer's cap lies on the
+                                // round carried on; on the flat top beside it, tangent there, no
+                                // cap reaches the round's own edge, and a patch across it left the
+                                // chamfer short (SolidCraft #42062). A round is refused on the flat
+                                // top and gets its size another way, or is held to a narrow tab's
+                                // corner there, so it keeps the first.
                                 let tol_deg = crate::math::rad_to_deg(self.tangency_tol_radians);
-                                if !edge_leaves_in_face(k, target, first, second, vertex, tol_deg)?
-                                    && edge_leaves_in_face(
-                                        k, target, second, first, vertex, tol_deg,
-                                    )?
+                                let first_leaves =
+                                    edge_leaves_in_face(k, target, first, second, vertex, tol_deg)?;
+                                let second_leaves =
+                                    edge_leaves_in_face(k, target, second, first, vertex, tol_deg)?;
+                                let tol = self.approx_tol_3d;
+                                if second_leaves
+                                    && (!first_leaves
+                                        || (linear
+                                            && super::or_false(continued_face_holds_edge(
+                                                k, target, second, first, tol,
+                                            ))?
+                                            && !super::or_false(continued_face_holds_edge(
+                                                k, target, first, second, tol,
+                                            ))?))
                                 {
                                     (second, first)
                                 } else {
