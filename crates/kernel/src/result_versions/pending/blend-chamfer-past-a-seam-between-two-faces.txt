@@ -1,0 +1,1 @@
+blend: a chamfer that runs past a cylinder's seam where the seam lies between two faces of the wall takes its size, where it was refused or came out far too small (#42151)
