@@ -401,6 +401,9 @@ colour of its state: the sketch colour while it is under constrained, the fully 
 colour, or red while its constraints conflict; its tooltip names the state (Preferences ›
 Sketch › **Sketch icons in the colour of their state**, on by default, turns this off).
 
+A long history moves along with the mouse wheel, its scroll bar, or a drag with the middle mouse
+button that begins on its features.
+
 Preferences can put the timeline vertically at the
 far left of the viewport, beside the browser. Its seam handle switches between icon
 chips and compact feature names; the browser can collapse to a rail beside either width.

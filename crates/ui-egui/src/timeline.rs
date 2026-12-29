@@ -4967,6 +4967,35 @@ mod tests {
         assert_eq!(at, 79, "held at the end, the bar scrolls to its end and the drop lands there");
     }
 
+    /// #34140: a middle-button drag that begins on a step moves the History and nothing else: the
+    /// view behind it stays, and so do the steps' order and the marker.
+    #[test]
+    fn a_middle_button_drag_moves_the_history_and_not_the_view() {
+        use crate::scenario::handle_at;
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        for i in 0..80 {
+            h.app.run("construct.plane.offset", json!({"base": "XY", "offset": i + 1, "name": format!("P{i}")})).unwrap();
+        }
+        h.settle();
+        let names = |h: &crate::scenario::Harness| h.app.session.doc.features.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        let (order, camera) = (names(&h), format!("{:?}", h.app.camera));
+        let before = handle_at("timeline:P75").unwrap();
+        let start = egui::pos2(before.x, before.y);
+        let end = start + egui::vec2(200.0, -150.0);
+        let button = |pressed, pos| egui::Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed, modifiers: Default::default() };
+        h.frame_with(vec![egui::Event::PointerMoved(start), button(true, start)]);
+        h.frame_with(vec![egui::Event::PointerMoved(start + egui::vec2(20.0, 0.0))]);
+        h.frame_with(vec![egui::Event::PointerMoved(end)]);
+        h.frames(3);
+        h.frame_with(vec![button(false, end)]);
+        h.settle();
+        let after = handle_at("timeline:P75").unwrap();
+        assert!((after.x - before.x - 200.0).abs() < 1.0, "the strip followed the pointer: {before:?} → {after:?}");
+        assert_eq!((names(&h), h.app.session.doc.marker), (order, None), "the history is unchanged");
+        assert_eq!(format!("{:?}", h.app.camera), camera, "the view stays");
+    }
+
     #[test]
     fn history_strip_body_accents_the_last_done_chip_and_marker() {
         let mut h = two_boxes(false);
