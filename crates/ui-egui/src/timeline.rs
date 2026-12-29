@@ -4979,21 +4979,21 @@ mod tests {
         }
         h.settle();
         let names = |h: &crate::scenario::Harness| h.app.session.doc.features.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
-        let (order, camera) = (names(&h), format!("{:?}", h.app.camera));
-        let before = handle_at("timeline:P75").unwrap();
+        let (order, camera) = (names(&h), format!("{:?}", h.app.cam));
+        let before = handle_at("timeline:P20").unwrap();
         let start = egui::pos2(before.x, before.y);
-        let end = start + egui::vec2(200.0, -150.0);
+        let end = start + egui::vec2(-200.0, -150.0);
         let button = |pressed, pos| egui::Event::PointerButton { pos, button: egui::PointerButton::Middle, pressed, modifiers: Default::default() };
         h.frame_with(vec![egui::Event::PointerMoved(start), button(true, start)]);
-        h.frame_with(vec![egui::Event::PointerMoved(start + egui::vec2(20.0, 0.0))]);
+        h.frame_with(vec![egui::Event::PointerMoved(start + egui::vec2(-20.0, 0.0))]);
         h.frame_with(vec![egui::Event::PointerMoved(end)]);
         h.frames(3);
         h.frame_with(vec![button(false, end)]);
         h.settle();
-        let after = handle_at("timeline:P75").unwrap();
-        assert!((after.x - before.x - 200.0).abs() < 1.0, "the strip followed the pointer: {before:?} → {after:?}");
+        let after = handle_at("timeline:P20").unwrap();
+        assert!((after.x - before.x + 200.0).abs() < 1.0, "the strip followed the pointer: {before:?} → {after:?}");
         assert_eq!((names(&h), h.app.session.doc.marker), (order, None), "the history is unchanged");
-        assert_eq!(format!("{:?}", h.app.camera), camera, "the view stays");
+        assert_eq!(format!("{:?}", h.app.cam), camera, "the view stays");
     }
 
     #[test]
