@@ -7055,6 +7055,56 @@ fn plane_at_angle_direction_only_shows_a_pivot_and_applies() {
     assert!(reopened.inputs.iter().any(|i| i.label == "Pivot" && !i.items.is_empty()), "{:?}", reopened.inputs);
 }
 
+/// Plane at Angle's Pivot takes snap points (#8235): an edge's middle is saved as the middle, and an
+/// edit keeps it until the pivot is cleared.
+#[test]
+fn plane_at_angle_pivots_on_an_edge_s_middle_and_keeps_it_when_edited() {
+    use solidcraft_engine::snap::{SnapKind, SnapPoint};
+    let mut h = crate::scenario::Harness::new();
+    h.app.run("solid.box", json!({"length":40,"width":30,"height":20,"body_name":"Box"})).unwrap();
+    h.app.start("construct.plane.at_angle");
+    h.frames(2);
+    {
+        let d = h.app.dialog.as_mut().unwrap();
+        d.inputs[0].items = vec![Sel::Plane { name: "XY".into(), feature: None }];
+        d.inputs[1].items = vec![Sel::Axis { name: "Y".into(), feature: None }];
+        if let Kind::AnglePlane { direction_only, angle, .. } = &mut d.kind {
+            (*direction_only, *angle) = (true, "90 deg".into());
+        }
+    }
+    h.frames(2);
+    let middle = Vec3::new(40.0, 15.0, 0.0);
+    let edge = Sel::Edge { body: "Box".into(), index: 0, point: Vec3::new(40.0, 10.0, 0.0) };
+    let d = h.app.dialog.as_mut().unwrap();
+    let pivot = d.inputs.iter().position(|i| i.label == "Pivot").expect("the form adds Pivot");
+    d.active = pivot;
+    d.inputs[pivot].items = vec![Sel::Vertex { body: "Box".into(), point: middle }];
+    assert!(crate::snap_wake::wanted(&h.app), "hovering wakes snap points for the pivot");
+    h.app.viewport.snapped = vec![(edge, SnapPoint { at: middle, kind: SnapKind::Middle, body: "Box".into() })];
+    let (cmd, params) = apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap().into_iter().next().unwrap();
+    assert_eq!(params["pivot"]["kind"], "middle", "{params}");
+    h.app.dialog = None;
+    let id = h.app.run(&cmd, params).unwrap()["feature"].as_u64().unwrap();
+    // Reopened, nothing remembered: the saved reference is kept as it is.
+    h.app.viewport.snapped.clear();
+    let mut reopened = crate::dialogs::for_feature(&h.app, id, None).unwrap();
+    let (cmd, params) = apply_commands(&h.app, &reopened).unwrap().into_iter().next().unwrap();
+    assert_eq!(params["params"]["pivot"]["kind"], "middle", "{params}");
+    h.app.run(&cmd, params).unwrap();
+    let plane = |h: &crate::scenario::Harness| {
+        solidcraft_engine::view::construction_planes(&h.app.session).into_iter().find(|(f, _, _)| *f == id).map(|(_, _, pl)| pl).expect("the plane")
+    };
+    assert!((plane(&h).origin.x - 40.0).abs() < 1e-6, "{:?}", plane(&h));
+    // Turned about the axis itself again, the plane lets the pivot go.
+    if let Kind::AnglePlane { direction_only, .. } = &mut reopened.kind {
+        *direction_only = false;
+    }
+    let (cmd, params) = apply_commands(&h.app, &reopened).unwrap().into_iter().next().unwrap();
+    assert!(params["params"]["pivot"].is_null(), "{params}");
+    h.app.run(&cmd, params).unwrap();
+    assert!(plane(&h).origin.x.abs() < 1e-6, "{:?}", plane(&h));
+}
+
 /// A new Plane at Angle starts with "Through the axis" off, as before; ticking it in the dialog
 /// sends `through_axis` and the plane goes through an edge off the base (#6180).
 #[test]

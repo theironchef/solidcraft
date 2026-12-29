@@ -1759,6 +1759,73 @@ fn scale_about_follows_the_features_before_it() {
     let b = bounds(&scaled(true));
     assert!(near(b.min, Vec3::new(-10.0, -10.0, -10.0)) && near(b.max, Vec3::new(30.0, 10.0, 10.0)), "{b:?}");
 }
+
+/// Scale's base point takes snap points (#8235): hovering a hole's rim wakes its centre, and a click
+/// there scales about it.
+#[test]
+fn scale_about_a_hole_s_centre_clicked_in_the_view() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length": 60, "width": 40, "height": 10})).unwrap();
+    h.app.run("solid.cylinder", json!({"radius": 4, "height": 12, "base": [45, 20, -1], "operation": "cut"})).unwrap();
+    let body = h.app.session.model.state().bodies[0].name.clone();
+    h.app.cam.distance = 160.0;
+    h.settle();
+    h.app.start("solid.scale");
+    let d = h.app.dialog.as_mut().unwrap();
+    d.inputs[0].items = vec![Sel::Body { name: body }];
+    d.active = 1;
+    h.step(&json!({ "move": { "world": [49, 20, 10] } })).unwrap();
+    h.step(&json!({ "click": { "world": [45, 20, 10] } })).unwrap();
+    for (command, params) in apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap() {
+        assert_eq!((&params["about"]["type"], &params["about"]["kind"]), (&json!("snap"), &json!("centre")), "{params}");
+        h.app.run(&command, params).unwrap();
+    }
+    // (0,0,0)..(60,40,10) doubled about (45,20,10).
+    let b = h.app.session.model.state().bodies[0].mesh().bounds();
+    let near = |a: Vec3, b: Vec3| (a - b).len() < 1e-6;
+    assert!(near(b.min, Vec3::new(-45.0, -20.0, -10.0)) && near(b.max, Vec3::new(75.0, 60.0, 10.0)), "{b:?}");
+}
+
+/// A snapped base point follows the model (#8235): the middle of an edge stays put, and is still that
+/// edge's middle after the box grows. A flat face's centre is saved as the face.
+#[test]
+fn scale_about_a_snapped_middle_or_face_centre() {
+    use solidcraft_engine::snap::{SnapKind, SnapPoint};
+    let near = |a: Vec3, b: Vec3| (a - b).len() < 1e-6;
+    let mut h = Harness::new();
+    h.app.run("parameters.add", json!({"name": "len", "expression": "10 mm"})).unwrap();
+    h.app.run("solid.box", json!({"length": "len", "width": 10, "height": 10, "corner": [10, 0, 0]})).unwrap();
+    let body = h.app.session.model.state().bodies[0].name.clone();
+    h.app.start("solid.scale");
+    h.frames(1);
+    let snap = |item: Sel, at: Vec3, kind: SnapKind| vec![(item, SnapPoint { at, kind, body: body.clone() })];
+    let about = |h: &Harness| apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap()[0].1["about"].clone();
+    {
+        let d = h.app.dialog.as_mut().unwrap();
+        d.inputs[0].items = vec![Sel::Body { name: body.clone() }];
+        d.active = 1;
+    }
+    assert!(crate::snap_wake::wanted(&h.app), "hovering wakes snap points for the base point");
+    let centre = Vec3::new(15.0, 5.0, 10.0);
+    h.app.viewport.snapped = snap(Sel::Face { body: body.clone(), index: 0, point: Vec3::new(12.0, 3.0, 10.0) }, centre, SnapKind::FaceCentre);
+    h.app.dialog.as_mut().unwrap().inputs[1].items = vec![Sel::Vertex { body: body.clone(), point: centre }];
+    assert_eq!(about(&h), json!({"face": [12.0, 3.0, 10.0]}));
+    let middle = Vec3::new(15.0, 0.0, 0.0);
+    h.app.viewport.snapped = snap(Sel::Edge { body: body.clone(), index: 0, point: Vec3::new(13.0, 0.0, 0.0) }, middle, SnapKind::Middle);
+    h.app.dialog.as_mut().unwrap().inputs[1].items = vec![Sel::Vertex { body, point: middle }];
+    assert_eq!(about(&h)["kind"], "middle", "{}", about(&h));
+    for (command, params) in apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap() {
+        h.app.run(&command, params).unwrap();
+    }
+    let bounds = |h: &Harness| h.app.session.model.state().bodies[0].mesh().bounds();
+    // (10,0,0)..(20,10,10) doubled about (15,0,0).
+    let b = bounds(&h);
+    assert!(near(b.min, Vec3::new(5.0, 0.0, 0.0)) && near(b.max, Vec3::new(25.0, 20.0, 20.0)), "{b:?}");
+    // The box is now 20 long and the edge's middle at (20,0,0).
+    h.app.run("parameters.change", json!({"name": "len", "expression": "20 mm"})).unwrap();
+    let b = bounds(&h);
+    assert!(near(b.min, Vec3::new(0.0, 0.0, 0.0)) && near(b.max, Vec3::new(40.0, 20.0, 20.0)), "{b:?}");
+}
 form_case!(offset_faces, "solid.offset_face", ["Distance"]);
 form_case!(section, "inspect.section", ["Distance"]);
 form_case!(move_copy, "solid.move", ["Move Type", "X Distance", "Y Distance", "Z Distance", "X Angle", "Y Angle", "Z Angle"]);

@@ -325,7 +325,7 @@ crate::dialog_descriptor::dialog_descriptors! {
         // Uniform and per-axis scaling keep independent drafts (#10782). The bodies
         // scale about the picked base point (a hole's or shaft's face: its round end's centre), else
         // the kept one, else their centre.
-        Scale("solid.scale", "SCALE", [("Bodies", selection::BODY_OR_FEATURE, true), ("Base point", selection::VERTICES | selection::FACES | selection::POINTS | selection::EXTERNAL_POINTS | selection::ORIGIN, false)],
+        Scale("solid.scale", "SCALE", [("Bodies", selection::BODY_OR_FEATURE, true), ("Base point", selection::VERTICES | selection::FACES | selection::POINTS | selection::EXTERNAL_POINTS | selection::ORIGIN | selection::SNAP_POINTS, false)],
             FeatureKind::Scale { factor, factors, .. }) {
             factor: String = "2".into() => factor.to_string(),
             factor_x: String = "2".into() => factors.as_ref().map_or_else(|| factor.to_string(), |f| f[0].to_string()),
@@ -6478,8 +6478,13 @@ fn stored_input_reference_key(d: &Dialog, index: usize) -> Option<&'static str> 
         return Some("point");
     }
     // An edited Plane at Angle's saved fixed plane goes once another Plane is picked (#29494).
-    if matches!(d.kind, Kind::AnglePlane { .. }) && index == 0 {
-        return Some("base");
+    // Its saved pivot goes the same way.
+    if matches!(d.kind, Kind::AnglePlane { .. }) {
+        return match index {
+            0 => Some("base"),
+            2 => Some("pivot"),
+            _ => None,
+        };
     }
     if let Kind::Construct {
         command:
@@ -12313,10 +12318,28 @@ pub(crate) fn emboss_plane_of(app: &SolveApp, dialog: &Dialog, sketch: u64) -> R
 }
 
 /// A Scale's base point pick as the reference `solid.scale` saves: a vertex (the origin), a face,
-/// an edge, a sketch point or a construction point.
-fn scale_pick(s: &Session, x: &Sel) -> Option<Value> {
+/// an edge, a sketch point or a construction point. A snap point (an edge's middle, a hole's
+/// centre) is saved as that point of its edge, face or curve, so it follows the model too.
+fn scale_pick(app: &SolveApp, x: &Sel) -> Result<Option<Value>, String> {
+    use solidcraft_engine::snap::SnapKind;
+    if let Sel::Vertex { point, .. } = x
+        && let Some((item, snap)) = crate::snap_wake::snapped(app, *point)
+    {
+        return match (item, snap.kind) {
+            // A flat face stands for its centre already.
+            (Sel::Face { point, .. }, SnapKind::FaceCentre) => Ok(Some(json!({"face": pt(*point)}))),
+            _ => snap_ref(app, item, snap).map(Some),
+        };
+    }
+    Ok(scale_ref(&app.session, x))
+}
+
+/// [`scale_pick`] of a pick that is no snap point.
+fn scale_ref(s: &Session, x: &Sel) -> Option<Value> {
     Some(match x {
-        Sel::Vertex { body, .. } if body.is_empty() => json!({"type": "origin"}),
+        Sel::Vertex { body, point } if body.is_empty() && *point == Vec3::ZERO => json!({"type": "origin"}),
+        // A place on no body, its snap point no longer remembered: that place.
+        Sel::Vertex { body, point } if body.is_empty() => json!({"point": pt(*point)}),
         Sel::Vertex { point, .. } => json!({"vertex": pt(*point)}),
         Sel::Face { point, .. } => json!({"face": pt(*point)}),
         Sel::Edge { point, .. } => json!({"edge": pt(*point)}),
@@ -13325,7 +13348,13 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
                 }
             }
             if *direction_only && let Some(pivot) = angle_pivot(d) {
-                p["pivot"] = construct_ref(app, pivot)?;
+                // Keep the saved reference until the pivot is cleared or replaced.
+                p["pivot"] = match d.extra.get("pivot") {
+                    Some(saved) => saved.clone(),
+                    None => construct_ref(app, pivot)?,
+                };
+            } else if d.extra.contains_key("pivot") {
+                p["pivot"] = Value::Null;
             }
             ("construct.plane.at_angle", p)
         }
@@ -13594,7 +13623,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
                     if matches!(x, Sel::Face { .. }) && crate::dialogs_assembly::snap_of(s, x).is_none() {
                         return Err("This face has no centre to scale about: pick a flat or round face, a vertex or a point".into());
                     }
-                    p["about"] = scale_pick(s, x).ok_or("Pick a vertex, a face or a point to scale about")?;
+                    p["about"] = scale_pick(app, x)?.ok_or("Pick a vertex, a face or a point to scale about")?;
                     // An edited Scale from before kept a fixed point: the pick replaces it.
                     if d.extra.contains_key("origin") {
                         p["origin"] = Value::Null;
@@ -17931,10 +17960,17 @@ fn for_feature_filled(app: &SolveApp, id: u64, marker: Option<usize>) -> Option<
                 }
             }
             if *direction_only {
-                const PIVOT: Accept = selection::VERTICES | selection::POINTS | selection::CONSTRUCTION_POINTS;
+                const PIVOT: Accept = selection::VERTICES | selection::POINTS | selection::CONSTRUCTION_POINTS | selection::SNAP_POINTS;
                 set_object_accepting(&mut d.inputs, &mut d.active, "Pivot", PIVOT, true);
                 if let Some(inp) = d.inputs.iter_mut().find(|i| i.label == "Pivot") {
                     inp.items = pivot.as_deref().and_then(|g| point_sel(s, g)).into_iter().collect();
+                    // Shown where it was picked, it keeps the saved reference: an edge's middle
+                    // reopens as a plain place. As the axis, in the component's own frame.
+                    if !inp.items.is_empty()
+                        && let Some(saved) = pivot.as_deref().and_then(|g| serde_json::to_value(g).ok())
+                    {
+                        d.extra.insert("pivot".into(), saved);
+                    }
                 }
             }
             d
