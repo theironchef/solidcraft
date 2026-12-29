@@ -3917,6 +3917,10 @@ pub enum FeatureKind {
         stays: Option<FoldSide>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<BodyName>,
+        /// The side that moves stays where it was along the panel, and the flat pattern grows by
+        /// what the step uses up; without it the flat keeps its size and that side comes nearer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_length: bool,
     },
     /// Tab: the closed profiles of a sketch on a flat face of a sheet (either side, or in a plane
     /// level with one) join that panel through the sheet's thickness, part of its outline

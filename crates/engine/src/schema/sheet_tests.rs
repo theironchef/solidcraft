@@ -96,7 +96,7 @@ fn schemas_and_the_key_check_agree() {
     );
     assert_keys(
         input_schema_for::<JogParams>(),
-        &keys(&["angle", "body", "curve", "fixed", "flip", "measure", "offset", "points", "position", "radius", "sketch", "stays"]),
+        &keys(&["angle", "body", "curve", "fixed", "flip", "keep_length", "measure", "offset", "points", "position", "radius", "sketch", "stays"]),
     );
     assert_keys(input_schema_for::<UnfoldParams>(), &keys(&["body", "fixed"]));
     assert_keys(input_schema_for::<ConvertParams>(), &keys(&["bends", "body", "direction", "engrave", "face", "faces", "keep_body", "rule", "skip"]));

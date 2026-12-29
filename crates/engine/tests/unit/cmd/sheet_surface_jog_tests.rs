@@ -430,3 +430,90 @@ fn a_jog_refuses_a_fixed_point_off_the_sheet_and_keeps_only_its_side() {
     let kept = s.doc.features.last().map(|f| f.kind.clone());
     assert!(matches!(kept, Some(solidcraft_doc::FeatureKind::SheetJog { fixed: None, stays: Some(_), .. })), "{kept:?}");
 }
+
+/// `keep_length` leaves the side that moves where it was along the plate and lengthens the flat
+/// (#27478): the issue's plate, which came out 0.917 mm short, and its hole at 45, for every
+/// position of the line, either way and at other angles, with a thin flat bend's shorter flat too.
+#[test]
+fn a_jog_that_keeps_the_length_leaves_the_far_side_where_it_was() {
+    let plate = |k: f64| {
+        let mut s = crate::session();
+        let rule = json!({"name": "Thin", "thickness": "0.75 mm", "k_factor": k, "bend_radius": "1 mm", "active": true});
+        run(&mut s, "sheet.manage_rules", rule);
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 20]}));
+        run(&mut s, "sketch.circle.center", json!({"center": [45, 10], "radius": 3}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch": "Base"}));
+        s
+    };
+    // The low and high x of the body, the middle x of the hole's two half walls, and the flat's length.
+    let look = |s: &mut Session| {
+        let b = bbox(s);
+        let x = |k: &str| b[k][0].as_f64().unwrap_or(f64::NAN);
+        let body = s.model.state().bodies[0].name.clone();
+        let faces = run(s, "model.faces", json!({"body": body}))["faces"].as_array().cloned().unwrap_or_default();
+        let hole = faces.iter().filter(|f| f["cylinder"]["radius"].as_f64().is_some_and(|r| (r - 3.0).abs() < 1e-6));
+        let walls: Vec<f64> = hole.filter_map(|f| f["centroid"][0].as_f64()).collect();
+        (x("min"), x("max"), walls.iter().sum::<f64>() / walls.len() as f64, flat(s)["flat_size_mm"][0].as_f64().unwrap_or(f64::NAN))
+    };
+    let line = |extra: Value| {
+        let mut q = json!({"points": [[30, -1, 0], [30, 21, 0]], "offset": 2.5, "radius": "1 mm", "measure": "faces", "fixed": [5, 10, 0]});
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            q[k] = v.clone();
+        }
+        q
+    };
+    let mut s = plate(0.5);
+    run(&mut s, "sheet.jog", line(json!({"angle": "45 deg", "position": "middle"})));
+    let (_, short, _, size) = look(&mut s);
+    assert!((short - 59.083).abs() < 1e-3 && (size - 60.0).abs() < 1e-6, "without it: {short}, flat {size}");
+    // The last: a step so low that its bends are longer along the plate than in the flat.
+    for (k, offset, angle, position, flip) in [
+        (0.5, 2.5, 45.0_f64, "middle", false),
+        (0.5, 6.0, 90.0, "start", true),
+        (0.5, 6.0, 60.0, "end", false),
+        (0.5, 6.0, 110.0, "middle", false),
+        (0.1, 0.5, 30.0, "start", false),
+    ] {
+        let what = format!("k {k}, {offset} at {angle} deg, {position}, flip {flip}");
+        let mut s = plate(k);
+        let q = json!({"offset": offset, "angle": format!("{angle} deg"), "position": position, "flip": flip, "keep_length": true});
+        s.execute("sheet.jog", &line(q)).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let (low, high, hole, size) = look(&mut s);
+        assert!(low.abs() < 1e-6 && (high - 60.0).abs() < 1e-6, "{what}: x {low} to {high}");
+        assert!((hole - 45.0).abs() < 1e-3, "{what}: the hole is at {hole}");
+        let turn = angle.to_radians();
+        let wall = (offset - 2.75 * (1.0 - turn.cos())) / turn.sin();
+        let whole = 2.0 * turn * (1.0 + k * 0.75) + wall;
+        let along = 2.75 * turn.sin() + wall * turn.cos();
+        assert!((size - (60.0 + whole - along)).abs() < 1e-6, "{what}: the flat is {size}");
+        let (lo, hi) = z_range(&mut s);
+        assert!((hi - lo - offset - 0.75).abs() < 1e-6, "{what}: {lo} to {hi}");
+    }
+}
+
+/// With `keep_length` what hangs on the side that moves goes with it, a change of the offset keeps
+/// it in place, and the design saves the choice only where it is made (#27478).
+#[test]
+fn a_jog_that_keeps_the_length_carries_a_flange_and_is_kept_by_the_design() {
+    let mut s = crate::session();
+    jog_plate(&mut s);
+    run(&mut s, "sheet.flange", json!({"edges": [[0, 30, 2]], "height": 15}));
+    let before = bbox(&mut s)["min"][0].as_f64().unwrap();
+    jog(&mut s, json!({"offset": 20, "keep_length": true, "name": "Step"})).unwrap();
+    let at = |s: &mut Session| bbox(s)["min"][0].as_f64().unwrap();
+    assert!((at(&mut s) - before).abs() < 1e-6, "{} {before}", at(&mut s));
+    run(&mut s, "timeline.edit", json!({"feature": "Step", "set": {"offset": "26"}}));
+    assert!((at(&mut s) - before).abs() < 1e-6, "{} {before}", at(&mut s));
+    let json = s.doc.to_json();
+    assert!(json.contains("\"keep_length\""), "saved");
+    let mut opened = crate::session_new(solidcraft_doc::Document::from_json(&json).unwrap());
+    opened.refresh();
+    assert!((at(&mut opened) - before).abs() < 1e-6);
+    assert_eq!(opened.doc.to_json(), json);
+    let mut plain = crate::session();
+    jog_plate(&mut plain);
+    jog(&mut plain, json!({"offset": 20})).unwrap();
+    assert!(!plain.doc.to_json().contains("keep_length"), "nothing is saved without it");
+}

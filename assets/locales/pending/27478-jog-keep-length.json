@@ -1,0 +1,38 @@
+{
+  "ar": {
+    "ui.jog_keep_length": "الحفاظ على الطول الكلي",
+    "ui.jog_keep_length_hint": "يبقى الجانب المتحرك في مكانه على امتداد اللوح بثقوبه، ويزداد النمط المسطح بقدر ما تستهلكه الخطوة"
+  },
+  "de": {
+    "ui.jog_keep_length": "Gesamtlänge beibehalten",
+    "ui.jog_keep_length_hint": "Die bewegte Seite bleibt mit ihren Bohrungen entlang der Platte, wo sie war; die Abwicklung wächst um das, was die Stufe verbraucht"
+  },
+  "en": {
+    "ui.jog_keep_length": "Keep overall length",
+    "ui.jog_keep_length_hint": "The side that moves stays where it was along the panel, with its holes, and the flat pattern grows by what the step uses up"
+  },
+  "fr": {
+    "ui.jog_keep_length": "Conserver la longueur totale",
+    "ui.jog_keep_length_hint": "Le côté déplacé reste où il était le long du panneau, avec ses trous, et le développé s’allonge de ce que le décalage consomme"
+  },
+  "he": {
+    "ui.jog_keep_length": "שמירה על האורך הכולל",
+    "ui.jog_keep_length_hint": "הצד שזז נשאר במקומו לאורך הלוח, עם החורים שלו, והפריסה גדלה במה שהמדרגה צורכת"
+  },
+  "ja": {
+    "ui.jog_keep_length": "全長を維持",
+    "ui.jog_keep_length_hint": "動く側は穴とともにパネルに沿った位置を保ち、段が使う分だけ展開図が長くなります"
+  },
+  "ko": {
+    "ui.jog_keep_length": "전체 길이 유지",
+    "ui.jog_keep_length_hint": "움직이는 쪽은 구멍과 함께 패널 방향의 위치를 유지하고, 단이 차지하는 만큼 전개도가 길어집니다"
+  },
+  "vi": {
+    "ui.jog_keep_length": "Giữ chiều dài tổng thể",
+    "ui.jog_keep_length_hint": "Phía di chuyển giữ nguyên vị trí dọc theo tấm, cùng các lỗ của nó, và hình trải dài thêm đúng phần mà bậc sử dụng"
+  },
+  "zh": {
+    "ui.jog_keep_length": "保持总长度",
+    "ui.jog_keep_length_hint": "移动侧及其孔沿面板保持原位，展开图按台阶所用的长度增长"
+  }
+}

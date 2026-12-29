@@ -52,7 +52,9 @@ the other way. Which side stays is decided once, as the jog is made, the way a f
 (`stays`: `left` or `right` of the line as drawn, or `fixed`, a point on the sheet on that
 side, else the side with more of the sheet joined to it), and kept: only the side is stored, not
 the point. A `fixed` point off the sheet is refused. The two bends are cut out of the sheet like a fold, so the flat pattern keeps its
-size and the bend table lists one bend up and one down. An offset too small for the two bends is
+size and the bend table lists one bend up and one down. The side that moves so comes a little nearer
+to the line. With `keep_length` it stays where it was along the panel, with its holes, and the flat
+pattern grows by what the step uses up. An offset too small for the two bends is
 refused with the smallest that fits.
 
 ```json

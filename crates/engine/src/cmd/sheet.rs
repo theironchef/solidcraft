@@ -182,7 +182,8 @@ pub static COMMANDS: &[CommandSpec] = &[
          inner face to inner face, or a face to the same face; default outside); angle? (default 90 deg, both bends); radius? (default: rule); \
          position?: start|middle|end (where the line sits in the jog, from the line toward the side that moves; default start); \
          stays?: left|right (the side of the line as drawn that stays, seen from the sheet's surface) or fixed?: [x,y,z] on the sheet, on that side \
-         (default: the side with more of the sheet joined to it; decided once, as the jog is made, and kept); flip? (step the other way); body? - two bends and a straight wall \
+         (default: the side with more of the sheet joined to it; decided once, as the jog is made, and kept); flip? (step the other way); keep_length?: bool (the side that moves stays where it was along the panel, \
+         with its holes, and the flat pattern grows by what the step uses up; default false: the flat keeps its size); body? - two bends and a straight wall \
          in one feature; an offset too small for the bends is refused with the smallest that fits",
         feature_common_doc!(),
     )),
@@ -1525,6 +1526,7 @@ fn jog(s: &mut Session, p: &Value) -> Result<Value> {
         fixed: fixed.map(Position),
         stays,
         body: str_(p, "body").map(|b| BodyName(b.to_string())),
+        keep_length: bool_(p, "keep_length").unwrap_or(false),
     };
     // As for a fold: a new jog refuses a fixed point off the sheet (#263).
     settle_side(s, &mut kind, cmd)?;

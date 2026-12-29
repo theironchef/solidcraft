@@ -996,8 +996,8 @@ pub struct FoldParams {
 
 /// Jog a sheet: an offset step across a flat panel, two bends and a straight wall in one feature,
 /// along a sketch line (followed when the sketch changes) or two points. The bend zones come out
-/// of the sheet, so the flat pattern keeps its size. An offset too small for the two bends is
-/// refused with the smallest that fits. `participants` changes nothing.
+/// of the sheet, so the flat pattern keeps its size, unless `keep_length` is true. An offset too
+/// small for the two bends is refused with the smallest that fits. `participants` changes nothing.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct JogParams {
@@ -1040,6 +1040,11 @@ pub struct JogParams {
     /// Step the other way. Default: false.
     #[serde(default)]
     pub flip: Option<bool>,
+    /// Keep the side that moves where it was along the panel, with its holes: the flat pattern
+    /// grows by what the step uses up. Default: false (the flat keeps its size, and that side
+    /// comes nearer to the line).
+    #[serde(default)]
+    pub keep_length: Option<bool>,
     /// The sheet metal body. Default: the sheet with a flat face the line lies on; of several, the
     /// one `fixed` is on, else the one that alone holds more than half of the line. Needed where
     /// that leaves two.

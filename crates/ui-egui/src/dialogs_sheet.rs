@@ -427,7 +427,7 @@ crate::dialog_descriptor::dialog_descriptors! {
             radius: String = String::new() => radius.as_deref().map(str::to_string).unwrap_or_default(),
         } => json!({});
         Jog("sheet.jog", "JOG", [("Jog Line", AXES, false), ("Stationary Side", PLANAR_FACES, false)],
-            FeatureKind::SheetJog { offset, measure, angle, radius, position, flip, stays, .. }) {
+            FeatureKind::SheetJog { offset, measure, angle, radius, position, flip, stays, keep_length, .. }) {
             offset: String = "10 mm".into() => offset.to_string(),
             measure: usize = 0 => JOG_MEASURES.iter().position(|x| x == measure).unwrap_or(0),
             angle: String = "90 deg".into() => angle.to_string(),
@@ -440,12 +440,14 @@ crate::dialog_descriptor::dialog_descriptors! {
                 Some(FoldSide::Right) => 2,
                 None => 0,
             },
+            keep_length: bool = false => *keep_length,
         } => json!({
             "offset": offset,
             "measure": JOG_MEASURES.get(*measure).copied().unwrap_or("outside"),
             "angle": angle,
             "position": JOG_POSITIONS.get(*position).copied().unwrap_or("start"),
-            "flip": flip
+            "flip": flip,
+            "keep_length": keep_length
         });
         Tab("sheet.tab", "ui.sheet_tab_title", [("Profile", PROFILES, true)],
             FeatureKind::SheetTab { .. }) {
@@ -1602,7 +1604,7 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Sm, inputs: &m
             render(host, [Field::hint("sm_flange_path_hint", solidcraft_ui_text::tr_label("set by the sketch's lines"))]);
             enter |= render(host, [Field::expr("sm_path_radius", "Bend Radius", radius, solidcraft_ui_text::tr_label("from the rule"))]);
         }
-        Sm::Jog { offset, measure, angle, radius, position, flip, stays } => {
+        Sm::Jog { offset, measure, angle, radius, position, flip, stays, keep_length } => {
             enter |= render(
                 host,
                 [
@@ -1611,7 +1613,15 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut Sm, inputs: &m
                     Field::expr("sm_jog_angle", "Angle", angle, ""),
                     Field::choice("sm_jog_pos", "Bend Line Position", position, &JOG_POSITION_LABELS),
                     Field::expr("sm_jog_radius", "Bend Radius", radius, solidcraft_ui_text::tr_label("from the rule")),
-                    Field::section("sheet_options", "Options", true, vec![Field::toggle("sm_jog_flip", "Flip", flip)]),
+                    Field::section(
+                        "sheet_options",
+                        "Options",
+                        true,
+                        vec![
+                            Field::toggle("sm_jog_flip", "Flip", flip),
+                            Field::toggle("sm_jog_keep_length", "ui.jog_keep_length", keep_length).with_help(tr!("ui.jog_keep_length_hint")),
+                        ],
+                    ),
                 ],
             );
             stays_row(host, inputs, stays, "sm_jog_stays", "sm_jog_swap");

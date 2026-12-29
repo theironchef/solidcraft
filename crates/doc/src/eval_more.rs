@@ -3520,7 +3520,7 @@ impl Document {
     /// fold's ([`crate::SurfaceSheet::jog_side`]). None for a feature that is no jog on a sheet
     /// made from surfaces.
     fn jog_side_at(&self, st: &ModelState, kind: &FeatureKind, component: u64) -> Result<Option<crate::FoldSide>> {
-        let FeatureKind::SheetJog { offset, measure, angle, radius, position, flip, fixed, .. } = kind else {
+        let FeatureKind::SheetJog { offset, measure, angle, radius, position, flip, fixed, keep_length, .. } = kind else {
             return Ok(None);
         };
         let Some((i, a, b)) = surface_fold_sheet(self, st, kind, component, false)? else { return Ok(None) };
@@ -3537,6 +3537,7 @@ impl Document {
             radius: rr,
             position,
             flip: *flip,
+            keep_length: *keep_length,
         };
         let sheet_comp = st.body(&sk.body).map(|b| self.model_body_component(b)).unwrap_or(component);
         let m = relative_transform(self, component, sheet_comp).unwrap_or(crate::IDENTITY);
@@ -4407,7 +4408,7 @@ fn sheet_eval_ending(
             st.fold_runs.insert(f.id, crate::eval::FoldRun { body: sheet_body, a, b, radius: rr, markers });
             front.build(st)
         }
-        FeatureKind::SheetJog { sketch, curve, a: _, b: _, offset, measure, angle, radius, position, flip, fixed, stays, body: _ } => {
+        FeatureKind::SheetJog { sketch, curve, a: _, b: _, offset, measure, angle, radius, position, flip, fixed, stays, body: _, keep_length } => {
             // The sketch line must still be a line; the sheet then takes it in its own frame.
             if let (Some(sk), Some(c)) = (sketch, curve) {
                 let ss = st.sketch(sk.0).ok_or_else(|| DocError::Unknown(format!("sketch {sk}")))?;
@@ -4423,7 +4424,8 @@ fn sheet_eval_ending(
             let ang = val(vals, angle, Kind::Angle)?;
             // The rule's radius at the sheet's own thickness, as Fold takes it.
             let rr = front.length_or(radius.as_ref(), |rule| rule.bend_radius)?;
-            let step = crate::sheet_surface_jog::JogStep { offset: off, measure, angle: ang, radius: rr, position, flip: *flip };
+            let step =
+                crate::sheet_surface_jog::JogStep { offset: off, measure, angle: ang, radius: rr, position, flip: *flip, keep_length: *keep_length };
             // The side that stays is the jog's own, decided when it was made.
             let stays = match stays {
                 Some(side) => *side,
