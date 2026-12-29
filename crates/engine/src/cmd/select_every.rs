@@ -108,6 +108,10 @@ fn counted(s: &Session, items: &[Sel]) -> Result<(SelectionOrder, Vec<usize>)> {
         let mut here: Vec<usize> = group.iter().filter_map(|index| place.get(index).copied()).collect();
         here.sort_unstable();
         here.dedup();
+        // Three edges at one corner branch there: they are in no ring or row.
+        if here.len() > 2 {
+            return Ok(picked());
+        }
         for a in &here {
             for b in here.iter().filter(|b| *b != a) {
                 if let Some(neighbours) = beside.get_mut(*a)

@@ -169,6 +169,8 @@ fn free_forms_off_window(forms: Vec<solidcraft_kernel::LetGoForm>) {
 fn take_work(app: &mut SolveApp, presenting: bool) -> DocWork {
     // Points of a 3D curve half drawn stay in the design they were clicked in.
     crate::sketch3d::clear_chain();
+    // Select Every Nth Item closes, and its picks stay with the design they are in.
+    crate::select_every::cancel(app);
     let bom = app.bom.take();
     // Parameters and Design Properties hold no part of a feature still computing, so they follow
     // the preference alone. Without it they close as their close buttons close them: what was

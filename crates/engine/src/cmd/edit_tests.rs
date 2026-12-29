@@ -3424,7 +3424,11 @@ fn every_nth_counts_a_ring_a_row_or_the_picks() {
     assert_eq!(every(&mut s, "edge", &rim, json!({})), (json!("ring"), vec![0, 1]));
     // Three edges at one corner, and faces that touch no other, are neither: as they were picked.
     let corner = [[10.0, 0.0, 0.0], [0.0, 5.0, 0.0], [0.0, 0.0, 2.5]];
-    assert_eq!(every(&mut s, "edge", &corner, json!({"step": 2, "start": 2})).1.len(), 1);
+    assert_eq!(every(&mut s, "edge", &corner, json!({"start": 2})), (json!("picked"), vec![1]));
+    assert_eq!(every(&mut s, "edge", &corner, json!({"reverse": true})), (json!("picked"), vec![2, 0]));
+    // The three faces round that corner do meet each other in turn: a ring.
+    let three = [[10.0, 5.0, 0.0], [0.0, 5.0, 2.5], [10.0, 0.0, 2.5]];
+    assert_eq!(every(&mut s, "face", &three, json!({"reverse": true})).0, json!("ring"));
     assert_eq!(every(&mut s, "face", &[left, right], json!({"start": 2})), (json!("picked"), vec![1]));
 
     for (name, x) in [("B", 50), ("C", 60), ("A", 70)] {
