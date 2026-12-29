@@ -335,8 +335,10 @@ pub(super) fn face_view(app: &SolveApp, d: &mut Dialog) -> bool {
     let side = super::eye_side(app, cut.offset(-depth).origin, cut.normal());
     let Kind::Section { flip, slice, placement, .. } = &mut d.kind else { return false };
     placement.faced = Some(picked);
-    // Edge-on, a side the last plane was turned to is not this one's.
-    let turned = !*slice && *flip != (side < -1e-9);
+    // Edge-on, a side the last plane was turned to is not this one's. The standard top and bottom
+    // views lean by a millionth of a radian, so that still counts as edge-on.
+    let edge_on = 1e-5 * if app.cam.fov > 0.0 { app.cam.distance } else { 1.0 };
+    let turned = !*slice && *flip != (side < -edge_on);
     if turned {
         *flip = !*flip;
     }
