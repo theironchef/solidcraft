@@ -158,6 +158,22 @@ fn a_modelled_thread_is_listed_on_each_copy_of_its_body() {
     }
 }
 
+/// A Mirror that removes its originals takes their threads along, a modelled one and a cosmetic
+/// one: `model.threads` lists only the copies' (#25943).
+#[test]
+fn threads_of_originals_a_mirror_removes_are_not_listed() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 10, "corner": [0, 0, 0], "body_name": "Plate"}));
+    run(&mut s, "solid.hole", json!({"position": [15, 20, 10], "thread": "M6", "depth": 8, "modeled": true}));
+    run(&mut s, "solid.hole", json!({"position": [45, 20, 10], "thread": "M6", "depth": 8}));
+    for (remove, bodies) in [(false, vec!["Plate", "Plate", "Plate (2)", "Plate (2)"]), (true, vec!["Plate (2)", "Plate (2)"])] {
+        run(&mut s, "solid.mirror", json!({"bodies": ["Plate"], "plane": "YZ", "remove_originals": remove}));
+        let listed: Vec<String> = thread_places(&mut s).into_iter().map(|t| t.0).collect();
+        assert_eq!(listed, bodies, "remove {remove}");
+        run(&mut s, "edit.undo", json!({}));
+    }
+}
+
 /// Each thread `model.threads` lists: its body, designation and hand, and its axis' point and
 /// direction and its two ends, in order of the bodies' names.
 fn thread_places(s: &mut Session) -> Vec<(String, String, String, [f64; 8])> {

@@ -1299,6 +1299,11 @@ pub(crate) fn colors(app: &SolveApp) -> Colors {
         colors.replaced_ghost = false;
         colors.tint_new = false;
     }
+    // A Mirror's originals that its copies replace are not cut material: they just go, in a placed
+    // assembly and when a Mirror is edited too, as in a new one's own preview.
+    if app.dialog.as_ref().is_some_and(|d| matches!(d.kind, crate::dialogs::Kind::Mirror) && crate::dialogs::removes_originals(&d.extra)) {
+        colors.replaced_ghost = false;
+    }
     if app.dialog.as_ref().and_then(|d| d.command()).is_some_and(rounds_edges) {
         colors.cut_tint = false;
     }
@@ -4570,6 +4575,41 @@ mod tests {
             s.execute(&command, &params).unwrap();
         }
         assert_eq!(at_hole(&s.model.state()), solidcraft_engine::kernel::PointClass::Inside);
+    }
+
+    /// Originals a Mirror removes just go from its preview, as they do from a new Mirror's own:
+    /// no red ghost of them when a Mirror is edited, nor where a component was moved (#25943).
+    #[test]
+    fn a_mirrors_removed_originals_leave_no_ghost_when_edited_or_in_a_moved_component() {
+        use crate::scenario::Harness;
+        let params = |remove: bool| json!({"bodies": ["Block"], "plane": {"origin": [30, 0, 0], "normal": [1, 0, 0]}, "remove_originals": remove});
+        for moved in [false, true] {
+            let mut h = Harness::new();
+            h.app.preferences.cut_preview_tint = true;
+            if moved {
+                h.app.run("component.create", json!({"name": "Part", "grounded": false})).unwrap();
+            }
+            h.app.run("solid.box", json!({"length": 10, "width": 10, "height": 10, "body_name": "Block"})).unwrap();
+            if moved {
+                h.app.run("occurrence.move", json!({"occurrence": "Part:1", "translate": [50, 0, 0]})).unwrap();
+            }
+            let new = ("solid.mirror".to_string(), params(true));
+            let feature = h.app.run("solid.mirror", params(false)).unwrap()["feature"].clone();
+            let edit = ("timeline.redefine".to_string(), json!({"feature": feature, "command": "solid.mirror", "params": params(true)}));
+            h.app.start("solid.mirror");
+            assert!(super::colors(&h.app).replaced_ghost, "originals that stay change nothing");
+            h.app.dialog.as_mut().unwrap().extra.insert(crate::dialogs::REMOVE_ORIGINALS.into(), json!(true));
+            let c = super::colors(&h.app);
+            for (what, cmd) in [("new", new), ("edited", edit)] {
+                let cmds = [cmd];
+                let b = match crate::dialogs_assembly::world_preview(&h.app.session, &cmds, c) {
+                    Some(built) => built.unwrap(),
+                    None => compute(&h.app.session, &cmds, c).unwrap(),
+                };
+                assert!(b.replaced.iter().any(|n| n == "Block"), "{what}, moved {moved}: the original is hidden, {:?}", b.replaced);
+                assert_eq!(count(&b.scene, &b.scene.ghost, crate::gpu::TRI_SIZE, c.removed), 0, "{what}, moved {moved}");
+            }
+        }
     }
 
     /// The Mirror dialog sets its operation from where the copy lands: Join when it touches or

@@ -44695,6 +44695,11 @@ fn eval_feature_kind(
             if !originals.is_empty() {
                 st.bodies.retain(|b| !originals.contains(&b.name));
                 st.surface_sheets.retain(|s| !originals.contains(&s.body));
+                st.threads.retain(|t| !originals.contains(&t.body));
+                for made in st.modelled_threads.values_mut() {
+                    made.retain(|t| !originals.contains(&t.body));
+                }
+                st.modelled_threads.retain(|_, made| !made.is_empty());
             }
             Ok(())
         }
