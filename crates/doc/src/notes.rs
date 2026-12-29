@@ -14,6 +14,10 @@ use crate::ids::ObjectId;
 /// Longest text a note may hold (characters).
 pub const MAX_NOTE_CHARS: usize = 4000;
 
+/// The farthest a note's text may be moved from its usual place, along each side of the screen
+/// (screen points): out of any view, where it is drawn at the view's edge.
+pub const MAX_TEXT_OFFSET: f64 = 10_000.0;
+
 /// A note: an anchor point in model space (mm, design coordinates) and the text shown at
 /// its projection. The callout always faces the screen because it is drawn in screen space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -36,6 +40,11 @@ pub struct Note {
     /// The colour its callout is filled with; without one it has the panel's.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_color")]
     pub color: Option<NoteColor>,
+    /// How far the text was moved from its usual place beside the anchor: right and down, in screen
+    /// points, so it stays as far from the anchor on screen whatever the view. None while it has
+    /// its usual place.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_text_offset")]
+    pub text_offset: Option<[f64; 2]>,
 }
 
 /// The colours a note can have, to tell important, open and done ones apart at a glance.
@@ -88,6 +97,12 @@ fn read_color<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<Not
     Ok(serde_json::Value::deserialize(d)?.as_str().and_then(NoteColor::from_name))
 }
 
+/// A distance this version can't use leaves the text in its usual place rather than refusing the design.
+fn read_text_offset<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Option<[f64; 2]>, D::Error> {
+    let read = serde_json::from_value::<[f64; 2]>(serde_json::Value::deserialize(d)?).ok();
+    Ok(read.filter(|o| Note::text_offset_is_valid(*o) && *o != [0.0; 2]))
+}
+
 fn is_root(component: &u64) -> bool {
     *component == 0
 }
@@ -104,6 +119,11 @@ impl Note {
     pub fn text_is_valid(text: &str) -> bool {
         !text.trim().is_empty() && text.chars().count() <= MAX_NOTE_CHARS
     }
+
+    /// True when the text may be moved that far: finite and within [`MAX_TEXT_OFFSET`].
+    pub fn text_offset_is_valid(offset: [f64; 2]) -> bool {
+        offset.iter().all(|v| v.abs() <= MAX_TEXT_OFFSET)
+    }
 }
 
 #[cfg(test)]
@@ -119,6 +139,7 @@ mod tests {
             component: 0,
             plane: None,
             color: None,
+            text_offset: None,
         }
     }
 
@@ -134,6 +155,7 @@ mod tests {
             component: 3,
             plane: Some(7),
             color: Some(NoteColor::Green),
+            text_offset: Some([120.0, -45.5]),
         });
         let json = serde_json::to_string(&doc).unwrap();
         let back: crate::Document = serde_json::from_str(&json).unwrap();
@@ -155,6 +177,20 @@ mod tests {
         assert!(saved.get("color").is_none(), "a note without a color saves as before");
         for unknown in [serde_json::json!("teal"), serde_json::json!([1, 2, 3]), serde_json::Value::Null] {
             saved["color"] = unknown;
+            assert_eq!(serde_json::from_value::<Note>(saved.clone()).unwrap(), note(1));
+        }
+    }
+
+    #[test]
+    fn a_text_offset_this_version_cannot_use_opens_as_none() {
+        let mut saved = serde_json::to_value(note(1)).unwrap();
+        assert!(saved.get("text_offset").is_none(), "a note whose text was not moved saves as before");
+        saved["text_offset"] = serde_json::json!([120, -45.5]);
+        assert_eq!(serde_json::from_value::<Note>(saved.clone()).unwrap().text_offset, Some([120.0, -45.5]));
+        for unusable in
+            [serde_json::json!([0, 0]), serde_json::json!([1e300, 0]), serde_json::json!([1]), serde_json::json!("far"), serde_json::Value::Null]
+        {
+            saved["text_offset"] = unusable;
             assert_eq!(serde_json::from_value::<Note>(saved.clone()).unwrap(), note(1));
         }
     }

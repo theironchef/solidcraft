@@ -1,14 +1,15 @@
 //! Notes in the model workspace (#1631): Add Note anchors a note at a point picked on the model
 //! and takes its text in a box at the callout; a double-click on a callout edits its text there;
-//! a callout is picked, hidden and deleted in the view like the rest of the model. The work is the
+//! a callout is picked, hidden and deleted in the view like the rest of the model, and its text is
+//! dragged away from its point (#38465). The work is the
 //! note commands (`note.add`, `note.update`, `note.delete`), each one undo step. A script, an
 //! agent or the command line still runs `note.add` with its parameters and never sees this tool.
 
-use egui::{Pos2, Rect, Stroke, vec2};
+use egui::{Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::{Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::ids::ObjectId;
-use solidcraft_engine::doc::notes::NoteColor;
+use solidcraft_engine::doc::notes::{MAX_TEXT_OFFSET, Note, NoteColor};
 use solidcraft_theme::Tokens;
 
 use crate::SolveApp;
@@ -16,7 +17,7 @@ use crate::dialogs::{Kind, tool_body::ToolBody};
 use crate::selection::{self, SelInput};
 use crate::tool_form::Field;
 use crate::ui_kit::{Container, Surface};
-use crate::viewport::{Hit, Proj};
+use crate::viewport::{DrawnNote, Hit, Proj};
 
 /// The command the tool runs, and the id its ribbon button and the command search start.
 pub(crate) const ADD: &str = "note.add";
@@ -61,7 +62,23 @@ pub(crate) struct State {
     pub(crate) hovered: Option<ObjectId>,
     /// (tile, note, callout box), screen space.
     drawn: Vec<(Rect, ObjectId, Rect)>,
+    /// The note whose text is being dragged.
+    drag: Option<TextDrag>,
 }
+
+/// A drag of a note's text, from the press until the button is let go.
+struct TextDrag {
+    note: ObjectId,
+    /// How far from its usual place the text was drawn at the press.
+    start: Vec2,
+    /// Where the drag has it now; None before the pointer has left the press, and after Esc.
+    offset: Option<Vec2>,
+    /// Esc was pressed: the text stays where it was, whatever the pointer does until the release.
+    given_up: bool,
+}
+
+/// How far the pointer goes from the press before a press on a callout is a drag, not a click.
+const DRAG_FROM: f32 = 6.0;
 
 /// The Add Note tool: one pick for the point, then the text at the callout.
 pub fn start(_: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
@@ -197,6 +214,70 @@ pub fn commands(app: &SolveApp, k: &Draft, inputs: &[SelInput]) -> Result<Vec<(S
     Ok(vec![(ADD.into(), params)])
 }
 
+/// How far note `n`'s text is drawn from its usual place: as the drag under way has it, else as saved.
+pub(crate) fn text_offset(app: &SolveApp, n: &Note) -> Vec2 {
+    let dragged = app.viewport.notes.drag.as_ref().filter(|d| d.note == n.id).and_then(|d| d.offset);
+    dragged.unwrap_or_else(|| n.text_offset.map_or(Vec2::ZERO, |[right, down]| vec2(right as f32, down as f32)))
+}
+
+/// Whether a press at `p` can drag a note's text: on a callout, with no tool or window open.
+pub(crate) fn draggable_at(app: &SolveApp, p: Pos2) -> bool {
+    app.tool.is_none() && app.dialog.is_none() && callout_at(app, p).is_some()
+}
+
+/// Move a note's text `offset` from its usual place by its point (zero: back to it), one undo step.
+pub(crate) fn move_text(app: &mut SolveApp, note: ObjectId, offset: Vec2) {
+    let far = MAX_TEXT_OFFSET as f32;
+    let offset = offset.clamp(Vec2::splat(-far), Vec2::splat(far));
+    if let Err(why) = app.run("note.update", json!({ "note": note, "text_offset": [offset.x, offset.y] })) {
+        app.set_status(why, true);
+    }
+}
+
+/// A callout dragged with the primary button takes its text along; its point stays. The design
+/// changes once, when the button is let go; Esc before that leaves the text where it was.
+fn drag_texts(app: &mut SolveApp, ui: &egui::Ui, callouts: &[DrawnNote], tile: Rect) {
+    if app.tool.is_some() || app.dialog.is_some() {
+        app.viewport.notes.drag = None;
+        return;
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape))
+        && let Some(d) = &mut app.viewport.notes.drag
+    {
+        (d.offset, d.given_up) = (None, true);
+    }
+    let view = app.viewport.tile;
+    for c in callouts {
+        let r = crate::motion::handle(ui, c.text_rect.intersect(tile), egui::Id::unique(("sc_note_callout", view, c.id)), egui::Sense::drag());
+        if r.drag_started() {
+            app.viewport.notes.drag = Some(TextDrag { note: c.id, start: c.text_rect.min - c.own_rect.min, offset: None, given_up: false });
+        }
+        let Some(d) = app.viewport.notes.drag.as_mut().filter(|d| d.note == c.id) else { continue };
+        if r.dragged() {
+            if !d.given_up
+                && let (Some(from), Some(to)) = (ui.input(|i| i.pointer.press_origin()), r.interact_pointer_pos())
+                && (d.offset.is_some() || from.distance(to) > DRAG_FROM)
+            {
+                d.offset = Some(d.start + (to - from)).filter(|o| o.is_finite());
+            }
+            if d.offset.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            }
+        } else if r.drag_stopped() {
+            let moved = d.offset.is_some();
+            app.viewport.notes.drag = None;
+            // Saved where it is drawn, inside the view, not where the pointer went past its edge.
+            if moved {
+                move_text(app, c.id, c.text_rect.min - c.own_rect.min);
+            }
+        }
+    }
+    // The button came up where no callout saw it (the window lost the pointer): nothing moves.
+    if !ui.input(|i| i.pointer.any_down()) {
+        app.viewport.notes.drag = None;
+    }
+}
+
 /// The note whose callout is drawn at `p` (screen), the top one where callouts overlap.
 pub(crate) fn callout_at(app: &SolveApp, p: Pos2) -> Option<ObjectId> {
     app.viewport.notes.drawn.iter().rev().find(|(tile, _, rect)| tile.contains(p) && rect.contains(p)).map(|(_, id, _)| *id)
@@ -295,6 +376,7 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
     for c in &callouts {
         crate::scenario::publish_target(&format!("note:{}", c.id), c.text_rect);
     }
+    drag_texts(app, ui, &callouts, tile);
     app.viewport.notes.hovered = pointer.filter(|_| app.tool.is_none() && app.dialog.is_none()).and_then(|p| callout_at(app, p));
     // Something else selected, the note gone or hidden (undo, a script), or Esc: it is let go.
     let shown = |id: ObjectId| app.session.doc.notes.iter().any(|n| n.id == id && !n.hidden);
@@ -313,11 +395,12 @@ pub(crate) fn show(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painte
 }
 
 /// Where the text box stands: up and to the right of the anchor, as the callout does; to its left
-/// when the tool's panel lies there, so the box is never under it; and inside the view.
-fn editor_pos(app: &SolveApp, at: Pos2, size: egui::Vec2) -> Pos2 {
-    let right = at + vec2(14.0, -14.0 - size.y);
+/// when the tool's panel lies there, so the box is never under it; and inside the view. A text
+/// dragged away from its point, by `moved`, is edited where it is.
+fn editor_pos(app: &SolveApp, at: Pos2, size: egui::Vec2, moved: Vec2) -> Pos2 {
+    let right = at + vec2(14.0, -14.0 - size.y) + moved;
     let pos = match app.viewport.dialog_rect {
-        Some(panel) if Rect::from_min_size(right, size).intersects(panel) => at + vec2(-14.0 - size.x, -14.0 - size.y),
+        Some(panel) if moved == Vec2::ZERO && Rect::from_min_size(right, size).intersects(panel) => at + vec2(-14.0 - size.x, -14.0 - size.y),
         _ => right,
     };
     crate::dim_view::kept_in(pos, size, app.viewport.rect.filter(|r| r.is_finite() && r.is_positive()))
@@ -338,8 +421,15 @@ fn editor(app: &mut SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: 
     // Placed by the size it was drawn at last frame, so it grows upwards from the leader as the
     // callout does.
     let size = ctx.memory(|m| m.area_rect(area)).map(|r| r.size()).filter(|s| s.is_finite()).unwrap_or(vec2(crate::viewport::NOTE_WRAP_WIDTH, 32.0));
-    let pos = editor_pos(app, at, size);
-    let corner = if pos.x < at.x { pos + vec2(size.x - 6.0, size.y - 4.0) } else { pos + vec2(6.0, size.y - 4.0) };
+    let moved = app.session.doc.notes.iter().find(|n| Some(n.id) == k.note).map_or(Vec2::ZERO, |n| text_offset(app, n));
+    let pos = editor_pos(app, at, size, moved);
+    let corner = if moved != Vec2::ZERO {
+        Rect::from_min_size(pos, size).clamp(at)
+    } else if pos.x < at.x {
+        pos + vec2(size.x - 6.0, size.y - 4.0)
+    } else {
+        pos + vec2(6.0, size.y - 4.0)
+    };
     painter.line_segment([at, corner], Stroke::new(1.0, t.accent));
     painter.circle_filled(at, 3.0, t.accent);
     let mut enter = false;

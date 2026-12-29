@@ -1,0 +1,26 @@
+{
+  "en": {
+    "ui.resetNoteText": "Reset Text Position"
+  },
+  "ar": {
+    "ui.resetNoteText": "إعادة ضبط موضع النص"
+  },
+  "de": {
+    "ui.resetNoteText": "Textposition zurücksetzen"
+  },
+  "he": {
+    "ui.resetNoteText": "איפוס מיקום הטקסט"
+  },
+  "ja": {
+    "ui.resetNoteText": "文字の位置をリセット"
+  },
+  "ko": {
+    "ui.resetNoteText": "텍스트 위치 재설정"
+  },
+  "vi": {
+    "ui.resetNoteText": "Đặt lại vị trí chữ"
+  },
+  "zh": {
+    "ui.resetNoteText": "重置文字位置"
+  }
+}

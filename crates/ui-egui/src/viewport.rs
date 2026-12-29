@@ -18059,8 +18059,12 @@ pub(crate) struct DrawnNote {
     pub id: solidcraft_engine::doc::ids::ObjectId,
     /// The projected anchor point (screen space).
     pub anchor: Pos2,
-    /// The text box (screen space), offset up-right from the anchor.
+    /// The text box (screen space): up-right from the anchor, or where it was dragged to.
     pub text_rect: Rect,
+    /// The text box in its usual place, up-right from the anchor.
+    pub own_rect: Rect,
+    /// Where the leader from the anchor meets the text box.
+    pub leader_end: Pos2,
     /// The note's text.
     pub text: String,
     /// The box's fill: the panel's, or the colour given to the note.
@@ -18092,8 +18096,12 @@ pub(crate) fn note_callouts(app: &SolveApp, painter: &egui::Painter, proj: &Proj
             let anchor = proj.to_screen(n.anchor)?;
             let (fill, ink) = crate::model_notes::look(n.color, &t).unwrap_or((t.panel, t.text));
             let galley = painter.layout(n.text.clone(), FontId::proportional(t.font_small), ink, NOTE_WRAP_WIDTH);
-            let text_rect = Rect::from_min_size(anchor + vec2(14.0, -14.0) - vec2(0.0, galley.size().y + 8.0), galley.size() + vec2(12.0, 8.0));
-            Some(DrawnNote { id: n.id, anchor, text_rect, text: n.text.clone(), fill, ink, galley })
+            let own_rect = Rect::from_min_size(anchor + vec2(14.0, -14.0) - vec2(0.0, galley.size().y + 8.0), galley.size() + vec2(12.0, 8.0));
+            let offset = crate::model_notes::text_offset(app, n);
+            let text_rect = crate::canvas::moved_label(proj, own_rect, offset);
+            // A text dragged away has its leader to the nearest point of its box.
+            let leader_end = if offset == egui::Vec2::ZERO { own_rect.left_bottom() + vec2(6.0, -4.0) } else { text_rect.clamp(anchor) };
+            Some(DrawnNote { id: n.id, anchor, text_rect, own_rect, leader_end, text: n.text.clone(), fill, ink, galley })
         })
         .collect()
 }
@@ -18106,7 +18114,7 @@ pub(crate) fn draw_notes(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
     for note in note_callouts(app, painter, proj) {
         // A leader from the anchor to the text box, the dot, then the callout itself:
         // a rounded panel with the text, always parallel to the screen.
-        painter.line_segment([note.anchor, note.text_rect.left_bottom() + vec2(6.0, -4.0)], Stroke::new(1.0, t.accent));
+        painter.line_segment([note.anchor, note.leader_end], Stroke::new(1.0, t.accent));
         painter.circle_filled(note.anchor, 3.0, t.accent);
         painter.rect_filled(note.text_rect, 4.0, note.fill);
         // A selected callout is outlined as a selected edge is; the one under the pointer, thicker.

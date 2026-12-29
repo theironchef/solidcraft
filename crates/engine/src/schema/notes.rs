@@ -1,6 +1,8 @@
 //! Typed contracts for the note commands (#1631).
 
-use schemars::JsonSchema;
+use std::borrow::Cow;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use solidcraft_doc::ids::ObjectId;
 
@@ -18,6 +20,26 @@ pub enum NoteColorParam {
     Green,
     Blue,
     Purple,
+}
+
+/// How far a note's text is moved on screen: `[right, down]`.
+#[derive(Debug, Deserialize)]
+pub struct TextOffset(pub [f64; 2]);
+
+impl JsonSchema for TextOffset {
+    fn schema_name() -> Cow<'static, str> {
+        "TextOffset".into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        let max = solidcraft_doc::notes::MAX_TEXT_OFFSET;
+        json_schema!({
+            "description": "How far a note's text is moved on screen: [right, down] in screen points.",
+            "type": "array",
+            "items": {"type": "number", "minimum": -max, "maximum": max},
+            "minItems": 2,
+            "maxItems": 2
+        })
+    }
 }
 
 /// Anchor a new note to a point in model space.
@@ -38,6 +60,9 @@ pub struct NoteAddParams {
     /// The colour its callout is filled with (default: none of its own).
     #[serde(default)]
     pub color: Option<NoteColorParam>,
+    /// How far the text is moved from its usual place by the anchor; `[0, 0]` is that place.
+    #[serde(default)]
+    pub text_offset: Option<TextOffset>,
     /// The component it belongs to (default: the plane's, else 0, the root).
     #[serde(default)]
     pub component: Option<u64>,
@@ -47,7 +72,7 @@ pub struct NoteAddParams {
     pub plane: Option<u64>,
 }
 
-/// Change a note's text, anchor, color, or hidden flag.
+/// Change a note's text, anchor, color, text position or hidden flag.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct NoteUpdateParams {
@@ -65,6 +90,9 @@ pub struct NoteUpdateParams {
     /// The colour its callout is filled with; `default` takes it away.
     #[serde(default)]
     pub color: Option<NoteColorParam>,
+    /// How far the text is moved from its usual place by the anchor; `[0, 0]` is that place.
+    #[serde(default)]
+    pub text_offset: Option<TextOffset>,
 }
 
 /// Delete a note.
@@ -111,6 +139,10 @@ pub struct NoteItem {
     /// The colour its callout is filled with, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<&'static str>,
+    /// How far its text is moved from its usual place by the anchor: `[right, down]` in screen
+    /// points, when it is moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_offset: Option<[f64; 2]>,
 }
 
 /// The result of `note.list`.

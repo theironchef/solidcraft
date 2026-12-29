@@ -25,6 +25,11 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, _bodies: &[String]
                 crate::model_notes::edit(app, note);
             }
         }
+        "ui.resetNoteText" => {
+            if let Some(note) = p.get("note").and_then(ObjectId::from_json) {
+                crate::model_notes::move_text(app, note, egui::Vec2::ZERO);
+            }
+        }
         "ui.hideNote" => {
             if let Some(note) = p.get("note").and_then(ObjectId::from_json) {
                 crate::model_notes::hide(app, note);

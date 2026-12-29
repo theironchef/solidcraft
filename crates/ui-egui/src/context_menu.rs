@@ -850,12 +850,19 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
         Target::PlaneDimension { plane, id } => {
             vec![act("ui.deletePlaneDimension", "Delete", "delete").key("Del").with(json!({ "plane": plane, "dimension": id }))]
         }
-        Target::Note { id } => vec![
-            act("ui.editNote", "Edit Note", "edit").with(json!({ "note": id })),
-            act("ui.hideNote", "Hide", "eye").with(json!({ "note": id })),
-            Item::sep(),
-            act("ui.deleteNote", "Delete", "delete").key("Del").with(json!({ "note": id })),
-        ],
+        Target::Note { id } => {
+            let mut v = vec![act("ui.editNote", "Edit Note", "edit").with(json!({ "note": id }))];
+            // Only for a text that was dragged away from its point.
+            if app.session.doc.notes.iter().any(|n| n.id == *id && n.text_offset.is_some()) {
+                v.push(act("ui.resetNoteText", "Reset Text Position", "").with(json!({ "note": id })));
+            }
+            v.extend([
+                act("ui.hideNote", "Hide", "eye").with(json!({ "note": id })),
+                Item::sep(),
+                act("ui.deleteNote", "Delete", "delete").key("Del").with(json!({ "note": id })),
+            ]);
+            v
+        }
         Target::Body { name } if crate::render_workspace::active(app) => vec![
             cmd(app, "select.set", "Select").with(json!({"items":[Sel::Body {name:name.clone()}]})),
             cmd(app, "select.same_look", "Select Same Look").with(json!({"body":name})),

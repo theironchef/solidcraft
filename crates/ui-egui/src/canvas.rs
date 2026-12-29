@@ -714,6 +714,8 @@ pub(crate) fn owns_pointer(app: &SolveApp, proj: &Proj, p: Pos2) -> bool {
         || weld_section_at(app, proj, p)
         || weld_corner_at(app, proj, p)
         || app.quick_measure.details().is_some() && app.quick_measure.labels.contains(p)
+        // A note's text is dragged to its place, also where a left drag on empty space orbits.
+        || crate::model_notes::draggable_at(app, p)
 }
 
 /// Quick measurement's open X, Y and Z distances (#24308): the measured line and its X, Y and Z
@@ -4162,7 +4164,7 @@ fn drag_label(ui: &mut egui::Ui, labels: &mut MeasureLabels, i: usize, rect: egu
 }
 
 /// `rect` moved by a dragged label's `offset`, kept inside the view so it can be dragged back.
-fn moved_label(proj: &Proj, rect: egui::Rect, offset: egui::Vec2) -> egui::Rect {
+pub(crate) fn moved_label(proj: &Proj, rect: egui::Rect, offset: egui::Vec2) -> egui::Rect {
     if offset == egui::Vec2::ZERO {
         return rect;
     }

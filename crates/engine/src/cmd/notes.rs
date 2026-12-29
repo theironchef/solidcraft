@@ -1,6 +1,6 @@
 //! Note commands (#1631): personal notes anchored to points in model space, saved with the
 //! design and drawn in the viewport as screen-facing callouts. `note.add` anchors a note,
-//! `note.update` edits its text, anchor, color, or hidden flag, `note.delete` removes it, and
+//! `note.update` edits its text, anchor, color, text position or hidden flag, `note.delete` removes it, and
 //! `note.list` reads them back. Everything lives in the document, so notes are saved and
 //! undone like any other design change.
 
@@ -30,12 +30,12 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("drawing_note")
         .contract(&ADD)
         .output(output_schema_for::<NoteId>)
-        .params("anchor?: [x,y,z] (the point in model space, mm; without it, where the selection points, or the origin); text: the note (may span lines); hidden?: bool (saved but not drawn); color?: red, orange, yellow, green, blue or purple (the callout's fill; default: none); plane?: an annotation plane's id (the note lies on it: listed under it, hidden with it, removed with it); component?: id (default: the plane's, else 0, the root) → note: id"),
+        .params("anchor?: [x,y,z] (the point in model space, mm; without it, where the selection points, or the origin); text: the note (may span lines); hidden?: bool (saved but not drawn); color?: red, orange, yellow, green, blue or purple (the callout's fill; default: none); text_offset?: [right, down] (how far the text is moved from its usual place by the anchor, in screen points; [0, 0] puts it back); plane?: an annotation plane's id (the note lies on it: listed under it, hidden with it, removed with it); component?: id (default: the plane's, else 0, the root) → note: id"),
     CommandSpec::new("note.update", "Edit Note", crate::checked!("note.update", note_update)).begins_edit_when(crate::edit_start::changes_editor_fields)
         .icon("edit")
         .contract(&UPDATE)
         .output(output_schema_for::<NoteId>)
-        .params("note: id; text?: the new text; anchor?: [x,y,z] (move the anchor); hidden?: bool (show or hide); color?: red, orange, yellow, green, blue, purple, or default (no color) → note: id"),
+        .params("note: id; text?: the new text; anchor?: [x,y,z] (move the anchor); hidden?: bool (show or hide); color?: red, orange, yellow, green, blue, purple, or default (no color); text_offset?: [right, down] (how far the text is moved from its usual place by the anchor, in screen points; [0, 0] puts it back) → note: id"),
     CommandSpec::new("note.delete", "Delete Note", crate::checked!("note.delete", note_delete))
         .icon("delete")
         .contract(&DELETE)
@@ -48,7 +48,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .noundo()
         .read_only()
         .doc_only()
-        .params("→ notes: [{id, anchor: [x,y,z], text, hidden, component, plane?, color?}] in creation order"),
+        .params("→ notes: [{id, anchor: [x,y,z], text, hidden, component, plane?, color?, text_offset?}] in creation order"),
 ];
 
 fn note_add(s: &mut Session, p: &Value) -> Result<Value> {
@@ -87,9 +87,10 @@ fn note_add(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, format!("no component {component}")));
     }
     let color = color(CMD, p)?.flatten();
+    let text_offset = text_offset(CMD, p)?.flatten();
     let id = s.doc_mut().new_object_id()?;
     let hidden = bool_(p, "hidden").unwrap_or(false);
-    s.doc_mut().notes.push(Note { id, anchor, text: text.to_string(), hidden, component, plane, color });
+    s.doc_mut().notes.push(Note { id, anchor, text: text.to_string(), hidden, component, plane, color, text_offset });
     Ok(json!({ "note": id }))
 }
 
@@ -102,6 +103,22 @@ fn color(cmd: &str, p: &Value) -> Result<Option<Option<NoteColor>>> {
             Some(color) => Ok(Some(Some(color))),
             None => Err(bad(cmd, format!("`color` must be {} or default", NoteColor::ALL.map(NoteColor::name).join(", ")))),
         },
+    }
+}
+
+/// `text_offset` as given: `Some(None)` for `[0, 0]`, the usual place; None when it is left out.
+fn text_offset(cmd: &str, p: &Value) -> Result<Option<Option<[f64; 2]>>> {
+    let Some(v) = p.get("text_offset").filter(|v| !v.is_null()) else { return Ok(None) };
+    let given = match v.as_array().map(Vec::as_slice) {
+        Some([right, down]) => right.as_f64().zip(down.as_f64()).map(|(right, down)| [right, down]),
+        _ => None,
+    };
+    match given.filter(|o| Note::text_offset_is_valid(*o)) {
+        Some(offset) => Ok(Some(Some(offset).filter(|o| *o != [0.0; 2]))),
+        None => Err(bad(
+            cmd,
+            format!("`text_offset` must be [right, down] in screen points, each at most {} in size", solidcraft_doc::notes::MAX_TEXT_OFFSET),
+        )),
     }
 }
 
@@ -127,8 +144,9 @@ fn note_update(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let hidden = bool_(p, "hidden");
     let color = color(CMD, p)?;
-    if text.is_none() && anchor.is_none() && hidden.is_none() && color.is_none() {
-        return Err(bad(CMD, "give at least one of `text`, `anchor`, `hidden`, `color`"));
+    let text_offset = text_offset(CMD, p)?;
+    if text.is_none() && anchor.is_none() && hidden.is_none() && color.is_none() && text_offset.is_none() {
+        return Err(bad(CMD, "give at least one of `text`, `anchor`, `hidden`, `color`, `text_offset`"));
     }
     let id = {
         let n = &mut s.doc_mut().notes[i];
@@ -143,6 +161,9 @@ fn note_update(s: &mut Session, p: &Value) -> Result<Value> {
         }
         if let Some(c) = color {
             n.color = c;
+        }
+        if let Some(o) = text_offset {
+            n.text_offset = o;
         }
         n.id
     };
@@ -168,6 +189,7 @@ fn note_list(s: &mut Session, _p: &Value) -> Result<Value> {
             component: n.component,
             plane: n.plane,
             color: n.color.map(NoteColor::name),
+            text_offset: n.text_offset,
         })
         .collect();
     Ok(json!({ "notes": notes }))
