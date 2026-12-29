@@ -335,11 +335,21 @@ pub(super) fn face_view(app: &SolveApp, d: &mut Dialog) -> bool {
     let side = super::eye_side(app, cut.offset(-depth).origin, cut.normal());
     let Kind::Section { flip, slice, placement, .. } = &mut d.kind else { return false };
     placement.faced = Some(picked);
-    let turned = side.abs() > 1e-9 && !*slice && *flip != (side < 0.0);
+    // Edge-on, a side the last plane was turned to is not this one's.
+    let turned = !*slice && *flip != (side < -1e-9);
     if turned {
         *flip = !*flip;
     }
     turned
+}
+
+/// A side chosen by hand is the last word on the plane picked, also while an angle that can't be
+/// read keeps [`face_view`] from turning it.
+pub(super) fn keep_chosen(s: &Session, d: &mut Dialog) {
+    let Ok(picked) = base(s, d, false) else { return };
+    if let Kind::Section { placement, .. } = &mut d.kind {
+        placement.faced = Some(picked);
+    }
 }
 
 pub(super) fn set_pivot(d: &mut Dialog, p: Vec3) {

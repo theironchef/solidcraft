@@ -20997,6 +20997,33 @@ mod section_plane_tests {
         assert_eq!(flipped(&h), toward < 0.0, "another plane is turned to the view");
         cancel(&mut h.app);
 
+        // A plane seen edge-on has its own side, not the one the plane before it was turned to.
+        h.call("ui.view", json!({"view": "bottom"}));
+        h.app.cam = h.app.settled_cam();
+        h.app.cam.fov = 0.0;
+        h.step(&json!({"start": "inspect.section"})).unwrap();
+        pick(&mut h, "XY");
+        assert!(flipped(&h), "seen from below");
+        pick(&mut h, "XZ");
+        assert!(!flipped(&h), "XZ is seen edge-on");
+        // A side chosen while an angle can't be read stays once it can.
+        let angle = |h: &mut Harness, text: &str| {
+            if let Kind::Section { rx, .. } = &mut h.app.dialog.as_mut().unwrap().kind {
+                *rx = text.into();
+            }
+            h.frames(2);
+        };
+        angle(&mut h, "10 +");
+        pick(&mut h, "XY");
+        for side in ["Other side", "This side"] {
+            h.step(&json!({"click": {"handle": "dialog:Keep"}})).unwrap();
+            h.step(&json!({"click": {"handle": format!("dialog:Keep:{side}")}})).unwrap();
+            h.frames(2);
+        }
+        angle(&mut h, "0 deg");
+        assert!(!flipped(&h), "Keep has the last word on this plane too");
+        cancel(&mut h.app);
+
         // So is a parallel one, also with its Distance emptied, and a cut started with the last
         // one's values.
         h.app.run("construct.plane.offset", json!({"base": "XY", "offset": 10, "name": "Up"})).unwrap();

@@ -2836,6 +2836,7 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
             let Kind::Section { flip, hatch, add, edit, slice, thickness, .. } = &mut d.kind else { return enter };
             // A slice has its own thickness (0: the cut).
             let mut keep = if *slice { 2 } else { usize::from(*flip) };
+            let kept = keep;
             let mut planes = d.extra.get("planes_hidden").and_then(Value::as_bool) != Some(true);
             let mut fields = vec![Field::choice("section_keep", "Keep", &mut keep, &SECTION_KEEP)];
             if *slice {
@@ -2863,6 +2864,9 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolBody)
                 render(host, [crate::tool_form::Field::hint("section_edit", tr!("section.edit_hint"))]);
             } else if *add && !app.session.section.is_empty() {
                 render(host, [crate::tool_form::Field::hint("section_add", tr!("section.add_hint"))]);
+            }
+            if keep != kept {
+                section::keep_chosen(&app.session, d);
             }
             saved_section_rows(app, d, host);
             enter |= section::pivot_rows(app, d, host);
