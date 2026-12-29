@@ -2273,6 +2273,14 @@ pub fn seam_diagnostics(_body: &Body, _edges: &[usize], _samples: usize, _tolera
     refused("continuity")
 }
 
+/// How the faces on both sides of the named edges of `body` meet, on a body of any size.
+///
+/// # Errors
+/// Always, in the stub build: it measures no seam.
+pub fn edge_seams(_body: &Body, _edges: &[usize], _samples: usize) -> Result<ContinuityReport> {
+    refused("continuity")
+}
+
 /// The points of the edges that continue the edges `picks` take tangentially.
 ///
 /// # Errors

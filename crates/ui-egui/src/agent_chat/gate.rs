@@ -272,6 +272,14 @@ fn reads_only(id: &str) -> bool {
         )
 }
 
+/// Whether a command that runs leaves a step for Undo to take back. A change of the selection or
+/// the view leaves none, so an Undo after it would take back what was done before. Redo puts back
+/// the step it redid.
+fn leaves_a_step(id: &str) -> bool {
+    let id = resolve(id).unwrap_or(id);
+    id == "edit.redo" || solidcraft_engine::find_command(id).is_some_and(|spec| spec.undoable)
+}
+
 /// Commands that change the app and not the design, which no undo brings back: settings profiles,
 /// saved panel and window layouts, the defaults of new windows and the toolbar's buttons.
 /// `panel.action` presses a button of a panel's header, the Assistant's own New Chat among them.
@@ -609,7 +617,7 @@ pub fn request_on(method: &str, params: &Value, undo_left: usize, reach: Reach, 
                         change |= c;
                         if resolve(id) == Some("edit.undo") {
                             undo_left = undo_left.saturating_sub(1);
-                        } else if c {
+                        } else if c && leaves_a_step(id) {
                             undo_left += 1;
                         }
                     }
@@ -713,7 +721,7 @@ pub fn asking_keys_on(method: &str, params: &Value, undo_left: usize, reach: Rea
             Verdict::Run { change } => {
                 if resolve(id) == Some("edit.undo") {
                     undo_left = undo_left.saturating_sub(1);
-                } else if change {
+                } else if change && leaves_a_step(id) {
                     undo_left += 1;
                 }
             }
@@ -1755,6 +1763,15 @@ mod tests {
         assert_eq!(exec("inspect.section", json!({"plane": "XY"})), Verdict::Run { change: true });
         let sectioned = json!({"commands": [{"command": "inspect.section", "params": {"plane": "XY"}}, {"command": "edit.undo"}]});
         assert_eq!(request("engine.batch", &sectioned, 0), Verdict::Run { change: true });
+        // Selecting leaves no step (#18099): the Undo after it would be of the user's own work.
+        for id in ["select.linked", "select.filter", "select.clear"] {
+            let batch = json!({"commands": [{"command": id}, {"command": "edit.undo"}]});
+            assert!(matches!(request("engine.batch", &batch, 0), Verdict::Ask(_)), "{id}");
+            assert_eq!(asking_keys("engine.batch", &batch, 0), ["edit.undo"], "{id}");
+            assert_eq!(request("engine.batch", &batch, 1), Verdict::Run { change: true }, "{id}");
+        }
+        let made = json!({"commands": [{"command": "parts.insert"}, {"command": "select.clear"}, {"command": "edit.undo"}, {"command": "edit.redo"}, {"command": "edit.undo"}]});
+        assert_eq!(request("engine.batch", &made, 0), Verdict::Run { change: true });
     }
 
     #[test]

@@ -439,6 +439,7 @@ pub use continuity::SeamReport;
 pub use continuity::SeamStation;
 pub use continuity::SeamVerdict;
 pub use continuity::SeamWorst;
+pub use continuity::edge_seams;
 pub use continuity::pick_edges;
 pub use continuity::seam_diagnostics;
 pub use continuity_order::Construction;

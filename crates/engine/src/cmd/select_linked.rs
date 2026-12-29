@@ -32,7 +32,6 @@ const EDGES_AT_ONCE: usize = 4096;
 pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Select Linked", crate::checked!("select.linked", select_linked))
     .icon("select")
     .noundo()
-    .doc_only()
     .contract(&CONTRACT)
     .output(output_schema_for::<LinkedResult>)
     .params(
@@ -45,9 +44,11 @@ pub static COMMANDS: &[CommandSpec] = &[CommandSpec::new(CMD, "Select Linked", c
 struct Links {
     /// Pairs of neighbours.
     pairs: Vec<[usize; 2]>,
-    /// Neighbours whose angle could not be read, each pair with the edges to name.
-    unknown: Vec<([usize; 2], Vec<usize>)>,
+    unknown: Vec<Unknown>,
 }
+
+/// Neighbours whose angle could not be read, with the edges to name.
+type Unknown = ([usize; 2], Vec<usize>);
 
 fn select_linked(s: &mut Session, p: &Value) -> Result<Value> {
     let request: LinkedParams = crate::schema::read(CMD, p)?;
@@ -74,9 +75,14 @@ fn select_linked(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         any = true;
-        let links = if faces { face_links(body, limit)? } else { edge_links(body, limit) };
-        let reached = reach(&links.pairs, &start);
-        for (_, edges) in links.unknown.iter().filter(|([a, b], _)| reached.contains(a) != reached.contains(b)) {
+        let (reached, unknown) = match limit.filter(|_| faces) {
+            Some(limit) => smooth_faces(body, limit, &start)?,
+            None => {
+                let links = if faces { face_links(body) } else { edge_links(body, limit) };
+                (reach(&links.pairs, &start), links.unknown)
+            }
+        };
+        for (_, edges) in unknown.iter().filter(|([a, b], _)| reached.contains(a) != reached.contains(b)) {
             undecided.extend(edges.iter().map(|e| (name.to_string(), *e)));
         }
         let wanted: Vec<usize> = reached.difference(&start).copied().collect();
@@ -119,36 +125,75 @@ fn reach(pairs: &[[usize; 2]], start: &BTreeSet<usize>) -> BTreeSet<usize> {
     reached
 }
 
-/// The faces that share an edge. With a limit, only those whose normals turn by no more than it
-/// all along that edge.
-fn face_links(body: &ModelBody, limit: Option<f64>) -> Result<Links> {
+/// The faces that share an edge.
+fn face_links(body: &ModelBody) -> Links {
     let topology = body.body.topology();
-    let mut links = Links { pairs: Vec::new(), unknown: Vec::new() };
-    let mut two_sided: Vec<(usize, [usize; 2])> = Vec::new();
+    let mut pairs = Vec::new();
     for edge in 0..topology.edge_count() {
-        let faces = topology.edge_faces(edge);
-        match (faces.as_slice(), limit) {
-            (&[a, b], Some(_)) => two_sided.push((edge, [a, b])),
-            // Three or more faces along one edge have no one angle; the first stands for them all.
-            (&[first, ref rest @ ..], None) => links.pairs.extend(rest.iter().map(|f| [first, *f])),
-            (&[first, ref rest @ ..], Some(_)) => links.unknown.extend(rest.iter().map(|f| ([first, *f], vec![edge]))),
-            ([], _) => {}
+        if let [first, rest @ ..] = topology.edge_faces(edge).as_slice() {
+            pairs.extend(rest.iter().map(|f| [*first, *f]));
         }
     }
-    let Some(limit) = limit else { return Ok(links) };
-    for some in two_sided.chunks(EDGES_AT_ONCE) {
-        let edges: Vec<usize> = some.iter().map(|(edge, _)| *edge).collect();
-        let report = crate::kernel::seam_diagnostics(&body.body, &edges, crate::kernel::DEFAULT_SAMPLES, Default::default())?;
-        let angles: BTreeMap<usize, f64> = report.seams.iter().map(|seam| (seam.edge, seam.normal_angle_deg.value)).collect();
-        for (edge, pair) in some {
-            match angles.get(edge) {
-                Some(angle) if *angle <= limit => links.pairs.push(*pair),
-                Some(angle) if angle.is_finite() => {}
-                _ => links.unknown.push((*pair, vec![*edge])),
+    Links { pairs, unknown: Vec::new() }
+}
+
+/// Every face `start` leads to over edges where the two faces' normals turn by no more than
+/// `limit` all along, `start` with it, and the neighbours whose angle could not be read. Only the
+/// edges round the faces reached so far are measured, however many the body has.
+fn smooth_faces(body: &ModelBody, limit: f64, start: &BTreeSet<usize>) -> Result<(BTreeSet<usize>, Vec<Unknown>)> {
+    let topology = body.body.topology();
+    let mut beside: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    let mut unknown: Vec<Unknown> = Vec::new();
+    for edge in 0..topology.edge_count() {
+        match topology.edge_faces(edge).as_slice() {
+            [a, b] => {
+                beside.entry(*a).or_default().push((edge, *b));
+                beside.entry(*b).or_default().push((edge, *a));
+            }
+            // Three or more faces along one edge have no one angle; the first stands for them all.
+            [first, rest @ ..] => unknown.extend(rest.iter().map(|f| ([*first, *f], vec![edge]))),
+            [] => {}
+        }
+    }
+    let mut reached = start.clone();
+    let mut measured: BTreeSet<usize> = BTreeSet::new();
+    let mut from: Vec<usize> = start.iter().copied().collect();
+    while !from.is_empty() {
+        let mut ahead: BTreeMap<usize, [usize; 2]> = BTreeMap::new();
+        for face in std::mem::take(&mut from) {
+            for (edge, other) in beside.get(&face).into_iter().flatten() {
+                if !reached.contains(other) && measured.insert(*edge) {
+                    ahead.insert(*edge, [face, *other]);
+                }
+            }
+        }
+        let edges: Vec<usize> = ahead.keys().copied().collect();
+        for some in edges.chunks(EDGES_AT_ONCE) {
+            let report = crate::kernel::edge_seams(&body.body, some, crate::kernel::DEFAULT_SAMPLES)?;
+            let angles: BTreeMap<usize, f64> =
+                report.seams.iter().filter(|seam| read_all_along(seam)).map(|seam| (seam.edge, seam.normal_angle_deg.value)).collect();
+            for edge in some {
+                let Some(&[face, other]) = ahead.get(edge) else { continue };
+                match angles.get(edge) {
+                    Some(angle) if *angle <= limit => {
+                        if reached.insert(other) {
+                            from.push(other);
+                        }
+                    }
+                    Some(angle) if angle.is_finite() => {}
+                    _ => unknown.push(([face, other], vec![*edge])),
+                }
             }
         }
     }
-    Ok(links)
+    Ok((reached, unknown))
+}
+
+/// Whether the angle was read at every point between the edge's ends. An end itself may be the
+/// tip of a cone, where a face has no normal: the points beside it speak for it.
+fn read_all_along(seam: &crate::kernel::SeamReport) -> bool {
+    let between = seam.stations.iter().filter(|s| s.edge_fraction > 0.0 && s.edge_fraction < 1.0).count();
+    between + 2 == crate::kernel::DEFAULT_SAMPLES
 }
 
 /// The edges that meet at a corner. With a limit, only those that turn by no more than it there.

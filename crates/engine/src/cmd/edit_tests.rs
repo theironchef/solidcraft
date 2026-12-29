@@ -4910,6 +4910,7 @@ fn select_linked_takes_a_whole_shell_or_stops_at_the_angle() {
     run(&mut s, "solid.box", json!({"corner":[10,10,5], "length":10, "width":10, "height":10, "operation":"cut"}));
     run(&mut s, "solid.box", json!({"corner":[100,0,0], "length":10, "width":10, "height":10, "body_name":"Other"}));
     assert!(s.execute("select.linked", &json!({})).is_err(), "nothing selected");
+    assert!(crate::find_command("select.linked").unwrap().reads_model, "the design is worked out before it is gone over");
     let pick = |s: &mut Session, kind: &str, body: &str, point: [f64; 3]| {
         run(s, "select.set", json!({"items":[{"type":kind, "body":body, "point":point}]}));
     };
@@ -4974,6 +4975,48 @@ fn select_linked_takes_a_whole_shell_or_stops_at_the_angle() {
     run(&mut s, "select.set", json!({"items":[{"type":"body", "name":"Other"}]}));
     assert!(s.execute("select.linked", &json!({})).is_err(), "a body has no neighbours");
     assert_eq!((s.undo.len(), s.redo.len()), (history.0 + 3, history.1), "only the three features are undo steps");
+}
+
+/// #18099: Select Linked with an angle on a body with more edges than a whole-body analysis
+/// takes (4,096): a prism of 1,400 sides, whose walls turn by 360° / 1,400 = 0.257° each.
+#[test]
+fn select_linked_reads_angles_on_a_body_of_many_edges() {
+    let mut s = Session::default();
+    let points: Vec<[f64; 2]> =
+        (0..=1400).map(|i| f64::from(i % 1400) * std::f64::consts::TAU / 1400.0).map(|a| [100.0 * a.cos(), 100.0 * a.sin()]).collect();
+    run(&mut s, "sketch.create", json!({"plane":"XY"}));
+    run(&mut s, "sketch.line", json!({"points":points}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":5, "body_name":"Prism"}));
+    assert_eq!(s.world_state().unwrap().body("Prism").unwrap().body.topology().edge_count(), 3 * 1400);
+    for (limit, faces) in [(0.25, 1), (0.26, 1400), (90.0, 1402)] {
+        run(&mut s, "select.set", json!({"items":[{"type":"face", "body":"Prism", "point":[100, 0.2, 2.5]}]}));
+        let r = run(&mut s, "select.linked", json!({"angle_deg":limit}));
+        assert_eq!((r["selected"].as_u64(), r.get("undecided")), (Some(faces), None), "{limit}");
+    }
+}
+
+/// #18099: half a cone: its flat side meets the wall at 90° in two lines that end at the tip,
+/// where the wall has no normal. The points beside the tip decide. The half disc under it is at
+/// 90° to the flat side too.
+#[test]
+fn select_linked_goes_over_an_edge_that_ends_at_a_cones_tip() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cone", json!({"radius":10, "top_radius":0, "height":20, "body_name":"Cone"}));
+    run(&mut s, "solid.box", json!({"corner":[-20, -20, -1], "length":40, "width":20, "height":30, "operation":"cut"}));
+    let tip = {
+        let state = s.world_state().unwrap();
+        let body = &state.body("Cone").unwrap().body;
+        let two_sided: Vec<usize> = (0..body.topology().edge_count()).filter(|e| body.topology().edge_faces(*e).len() == 2).collect();
+        let report = crate::kernel::edge_seams(body, &two_sided, crate::kernel::DEFAULT_SAMPLES).unwrap();
+        report.seams.iter().filter(|seam| seam.samples < crate::kernel::DEFAULT_SAMPLES).count()
+    };
+    assert_eq!(tip, 2, "two edges have a point that can't be read, at the tip");
+    for (limit, faces) in [(89, 1), (90, 3)] {
+        run(&mut s, "select.set", json!({"items":[{"type":"face", "body":"Cone", "point":[0, 0, 8]}]}));
+        let r = run(&mut s, "select.linked", json!({"angle_deg":limit}));
+        assert_eq!((r["selected"].as_u64(), r.get("undecided")), (Some(faces), None), "{limit}");
+    }
 }
 
 /// #18098: the boundary of a face set from the exact topology. The top of a plate with a square

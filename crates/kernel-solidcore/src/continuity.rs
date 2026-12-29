@@ -127,22 +127,35 @@ pub fn seam_diagnostics(body: &Body, edges: &[usize], samples: usize, tolerances
     crate::guard("continuity", || measure(body, edges, samples, tolerances))
 }
 
+/// [`seam_diagnostics`] for the seams `edges` alone, on a body of any size: the caps on a whole
+/// body are left out. Each call still reads once which faces every edge bounds.
+pub fn edge_seams(body: &Body, edges: &[usize], samples: usize) -> Result<ContinuityReport> {
+    body.require_brep("continuity")?;
+    if !(MIN_SAMPLES..=MAX_SAMPLES).contains(&samples) {
+        return Err(KernelError::Invalid(format!("`samples` must be {MIN_SAMPLES}…{MAX_SAMPLES}")));
+    }
+    if edges.is_empty() {
+        return Ok(ContinuityReport { seams: Vec::new(), skipped: 0, unmeasured: 0 });
+    }
+    crate::guard("continuity", || measure_in(topology(body, false)?, edges, samples, ContinuityTolerances::default()))
+}
+
 /// The body's record with, per edge, the faces it bounds (each once: a periodic face's own seam
 /// bounds one), and per face whether its surface's natural normal points out of the material;
-/// refused past the caps.
+/// refused past the caps where it is `capped`.
 struct Topology {
     record: std::sync::Arc<b::Brep>,
     adjacent: Vec<Vec<usize>>,
     outward: Vec<bool>,
 }
 
-fn topology(body: &Body) -> Result<Topology> {
+fn topology(body: &Body, capped: bool) -> Result<Topology> {
     // Measured on solidcore's own form of the body: its faces' parameters and edges' pcurves.
     let record = crate::native::shared_brep_record(body)?;
-    if record.faces.len() > MAX_FACES {
+    if capped && record.faces.len() > MAX_FACES {
         return Err(KernelError::TooLarge(format!("the body has more than {MAX_FACES} faces")));
     }
-    if record.edges.len() > MAX_EDGES {
+    if capped && record.edges.len() > MAX_EDGES {
         return Err(KernelError::TooLarge(format!("the body has more than {MAX_EDGES} edges")));
     }
     let adjacent = record
@@ -176,7 +189,15 @@ fn two_sided(adjacent: &[Vec<usize>], index: usize) -> bool {
 }
 
 fn measure(body: &Body, edges: &[usize], samples: usize, tolerances: ContinuityTolerances) -> Result<ContinuityReport> {
-    let Topology { record, adjacent, outward } = topology(body)?;
+    measure_in(topology(body, true)?, edges, samples, tolerances)
+}
+
+fn measure_in(
+    Topology { record, adjacent, outward }: Topology,
+    edges: &[usize],
+    samples: usize,
+    tolerances: ContinuityTolerances,
+) -> Result<ContinuityReport> {
     let mut selected: Vec<usize> = Vec::new();
     let mut skipped = 0usize;
     if edges.is_empty() {
