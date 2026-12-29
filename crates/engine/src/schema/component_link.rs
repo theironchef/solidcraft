@@ -836,6 +836,11 @@ pub struct LinksParams {
     #[serde(default, deserialize_with = "component", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ComponentRef")]
     pub component: Option<ComponentRef>,
+    /// Also look inside each linked design: whether it holds the bodies of its own links
+    /// (`linked_bodies`), and which files changed below it (`changed_below`). Default: false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub nested: Option<bool>,
 }
 
 /// What `component.links` returns: every linked component and whether its file is there.
@@ -902,6 +907,17 @@ pub enum LinkInfo {
         changed: Option<bool>,
         /// Whether the link keeps the design's own components as components inside this one.
         structure: bool,
+        /// With `nested`: whether the linked design was saved with the bodies of its own links
+        /// (`linked_bodies` of `file.save`). Without them it reads them from their files as it
+        /// opens. Left out when it links nothing, or can't be read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        linked_bodies: Option<bool>,
+        /// With `nested`: the files, at any depth below the linked design, that changed since the
+        /// design that links them read them, when that design holds their bodies. Update Links
+        /// here does not bring them in: the design in between has to be updated and saved first.
+        /// Left out when the linked design can't be read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        changed_below: Option<Vec<ChangedBelow>>,
         /// Its occurrences that are flexible, by id: each moves by the design's joints, which
         /// are joints here too, on its own copy of the design's components. The others are rigid.
         flexible: Vec<u64>,
@@ -953,6 +969,15 @@ pub enum LinkInfo {
         state: LinkState,
         reason: String,
     },
+}
+
+/// A file that changed after a design that links it read it.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct ChangedBelow {
+    /// The file that changed.
+    pub file: String,
+    /// The design that still holds its older bodies: open it, update its links and save it.
+    pub held_by: String,
 }
 
 /// Move a component's history, subcomponents and their joints into a design file of its own and

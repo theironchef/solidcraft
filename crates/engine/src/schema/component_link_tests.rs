@@ -47,7 +47,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<LinkModeParams>(), &["component", "flexible", "occurrence", "structure"]);
     assert_keys(input_schema_for::<SetLinkParametersParams>(), &["component", "merge", "parameters"]);
     assert_keys(input_schema_for::<BreakLinkParams>(), &["component"]);
-    assert_keys(input_schema_for::<LinksParams>(), &["component"]);
+    assert_keys(input_schema_for::<LinksParams>(), &["component", "nested"]);
     assert_keys(input_schema_for::<ExtractParams>(), &["component", "path"]);
     assert_keys(input_schema_for::<CopiesParams>(), &["component"]);
     assert_keys(input_schema_for::<ReplaceWithLinkParams>(), &["component", "components", "path", "with"]);
@@ -362,6 +362,9 @@ fn link_replies_match_the_output_schema() {
     assert!(listed["links"][0]["found"] == true && listed["links"][0]["changed"] == false, "{listed}");
     matches(output_schema_for::<LinksResult>(), "component.links", &listed);
 
+    let nested = run("component.links", json!({"nested": true}));
+    assert!(nested["links"][0]["changed_below"] == json!([]) && nested["links"][0].get("linked_bodies").is_none(), "{nested}");
+    matches(output_schema_for::<LinksResult>(), "component.links", &nested);
     let one = run("component.links", json!({"component": "B"}));
     assert!(one["links"].as_array().map(Vec::len) == Some(1) && one["links"][0]["component"] == second["component"], "{one}");
     matches(output_schema_for::<LinksResult>(), "component.links", &one);

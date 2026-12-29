@@ -1608,6 +1608,15 @@ impl ComponentLinks {
         Ok(self)
     }
 
+    /// The links to files.
+    fn kept(self) -> Vec<KeptLink> {
+        self.links
+            .into_values()
+            .filter(|link| !link.path.is_empty())
+            .map(|link| KeptLink { path: link.path, file_sha256: link.file_sha256, importer: link.importer.is_some() })
+            .collect()
+    }
+
     fn paths(self) -> Result<Vec<String>> {
         Ok(self.checked()?.links.into_values().map(|link| link.path).collect())
     }
@@ -1642,12 +1651,30 @@ pub fn read_design_kept_links_bytes(bytes: &[u8]) -> Result<Vec<KeptLink>> {
     if links.linked_bodies_left_out {
         return Ok(Vec::new());
     }
-    Ok(links
-        .links
-        .into_values()
-        .filter(|link| !link.path.is_empty())
-        .map(|link| KeptLink { path: link.path, file_sha256: link.file_sha256, importer: link.importer.is_some() })
-        .collect())
+    Ok(links.kept())
+}
+
+/// How a design file keeps the designs and files it links, with nothing else of it read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptLinks {
+    /// The design was saved without the bodies of its links: it reads them from their files again
+    /// as it opens.
+    pub left_out: bool,
+    /// Its links to files, with what it last read of each.
+    pub links: Vec<KeptLink>,
+}
+
+/// The component links of the design file at `path`, which the design at `from` names, and whether
+/// it holds their bodies. Reads as [`read_design_link_paths_file`] does, within `scan_left` bytes.
+pub fn read_design_kept_links_file(path: &str, from: Option<&str>, scan_left: &mut u64) -> Result<Option<KeptLinks>> {
+    let links: Option<ComponentLinks> = read_document_part_file(path, from, |length| {
+        let Some(left) = scan_left.checked_sub(length) else { return false };
+        *scan_left = left;
+        true
+    })?;
+    let Some(links) = links else { return Ok(None) };
+    let links = links.checked()?;
+    Ok(Some(KeptLinks { left_out: links.linked_bodies_left_out, links: links.kept() }))
 }
 
 /// Inspect a design's component link paths and authored content SHA-256 fingerprint in a single

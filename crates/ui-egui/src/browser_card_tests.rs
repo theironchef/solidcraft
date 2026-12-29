@@ -3161,6 +3161,48 @@ fn a_linked_components_row_shows_the_state_of_its_file() {
     assert!(h.app.tree.links.get(component).is_none(), "a design with no links shows no badge");
 }
 
+/// #32518: a part changed after the unit that links it was saved. The unit's own file is the one
+/// this design read, so its row says that something further down is newer, and which design to open.
+#[test]
+fn a_linked_units_row_says_when_a_part_further_down_has_changed() {
+    let mut h = Harness::new();
+    let (part, unit) = (h.dir.join("part.sc"), h.dir.join("unit.sc"));
+    let save_part = |height: f64| {
+        let mut s = solidcraft_engine::Session::default();
+        s.execute("solid.box", &json!({"length": 10, "width": 20, "height": height})).unwrap();
+        s.execute("file.save", &json!({"path": part})).unwrap();
+    };
+    save_part(5.0);
+    let mut s = solidcraft_engine::Session::default();
+    s.execute("component.insert_design", &json!({"path": part})).unwrap();
+    s.execute("file.save", &json!({"path": unit})).unwrap();
+    let component = h.app.run("component.insert_design", json!({"path": unit})).unwrap()["component"].as_u64().unwrap();
+    h.frames(2);
+    link_answer(&mut h);
+    assert_eq!(h.app.tree.links.get(component).unwrap().state, LinkState::Linked);
+
+    save_part(8.0);
+    h.app.synthetic.push(egui::Event::WindowFocused(true));
+    link_answer(&mut h);
+    let link = h.app.tree.links.get(component).unwrap();
+    assert_eq!((link.state, link.note, link.left_out), (LinkState::ChangedBelow, None, false));
+    assert!(link.icon_badge().outlined, "this link itself is up to date");
+    assert!(link.tooltip().contains("part.sc has changed since unit.sc last read it"), "{}", link.tooltip());
+
+    // Saved without its linked bodies, the unit reads the part again as it opens.
+    s.execute("file.save", &json!({"path": unit, "linked_bodies": false})).unwrap();
+    h.app.synthetic.push(egui::Event::WindowFocused(true));
+    link_answer(&mut h);
+    let link = h.app.tree.links.get(component).unwrap();
+    assert!(link.below.is_empty() && link.left_out, "{link:?}");
+    assert!(link.tooltip().contains("without the bodies of its own links"), "{}", link.tooltip());
+
+    // Only so many are named.
+    let many: Vec<_> = (0..5).map(|k| json!({"file": format!("/d/p{k}.sc"), "held_by": "/d/unit.sc"})).collect();
+    let (_, link) = crate::browser_links::badge_of(&json!({"component": 1, "file": "/d/unit.sc", "found": true, "changed_below": many})).unwrap();
+    assert!(link.tooltip().contains("p2.sc") && !link.tooltip().contains("p3.sc") && link.tooltip().contains("2 more"), "{}", link.tooltip());
+}
+
 /// A KiCad board's link, which names no importer plugin, gets the same badges as any other: the
 /// badge is only looked at again when the window returns to the front, like every link's.
 #[test]

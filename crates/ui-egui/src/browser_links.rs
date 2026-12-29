@@ -22,6 +22,9 @@ pub(crate) enum LinkState {
     Linked,
     /// The file is there but is not the one this design last read.
     Changed,
+    /// The file is the one this design last read, but a file further down has changed since the
+    /// design that links it was saved.
+    ChangedBelow,
     /// The file is not there.
     Missing,
     /// Nobody looked at the file; it may be fine.
@@ -44,6 +47,7 @@ impl LinkState {
         let (fill, ink, outlined) = match self {
             LinkState::Linked => (t.selected_bg, t.accent, false),
             LinkState::Changed => (t.warning, ink_on(t.warning), false),
+            LinkState::ChangedBelow => (t.panel, t.warning, true),
             LinkState::Missing => (t.error, ink_on(t.error), false),
             LinkState::Unchecked => (t.panel, t.text_dim, true),
         };
@@ -66,15 +70,29 @@ pub(crate) struct LinkBadge {
     /// The message id of what is wrong or unknown about the file.
     pub(crate) note: Option<&'static str>,
     pub(crate) file: String,
+    /// The files further down that changed, each with the design that holds its older bodies.
+    pub(crate) below: Vec<(String, String)>,
+    /// The linked design was saved without the bodies of its own links.
+    pub(crate) left_out: bool,
 }
+
+/// How many files that changed further down the tooltip names.
+const SHOWN_BELOW: usize = 3;
 
 impl LinkBadge {
     pub(crate) fn tooltip(&self) -> String {
-        let source = format!("{} {}", tr!("ui.link_source"), self.file);
-        match self.note {
-            Some(note) => format!("{source}\n{}", solidcraft_ui_text::tr_by_id(note)),
-            None => source,
+        let mut lines = vec![format!("{} {}", tr!("ui.link_source"), self.file)];
+        lines.extend(self.note.map(|note| solidcraft_ui_text::tr_by_id(note).to_string()));
+        for (file, design) in self.below.iter().take(SHOWN_BELOW) {
+            lines.push(tr!("ui.link_changed_below", file = file, design = design));
         }
+        if let Some(more) = self.below.len().checked_sub(SHOWN_BELOW).filter(|more| *more > 0) {
+            lines.push(tr!("ui.link_changed_below_more", count = &more.to_string()));
+        }
+        if self.left_out {
+            lines.push(tr!("ui.link_bodies_left_out").to_string());
+        }
+        lines.join("\n")
     }
 
     /// The badge on the component icon at the start of its row.
@@ -156,7 +174,7 @@ fn ask_beside(mut copy: Session) -> Option<Receiver<Reply>> {
     std::thread::Builder::new()
         .name("link-badges".into())
         .spawn(move || {
-            let _ = tx.send(copy.execute("component.links", &json!({})).map_err(|e| e.to_string()));
+            let _ = tx.send(copy.execute("component.links", &json!({"nested": true})).map_err(|e| e.to_string()));
         })
         .ok()?;
     Some(rx)
@@ -166,7 +184,7 @@ fn ask_beside(mut copy: Session) -> Option<Receiver<Reply>> {
 #[cfg(target_arch = "wasm32")]
 fn ask_beside(mut copy: Session) -> Option<Receiver<Reply>> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let _ = tx.send(copy.execute("component.links", &json!({})).map_err(|e| e.to_string()));
+    let _ = tx.send(copy.execute("component.links", &json!({"nested": true})).map_err(|e| e.to_string()));
     Some(rx)
 }
 
@@ -179,12 +197,16 @@ fn badges_of(reply: &Value) -> HashMap<u64, LinkBadge> {
 pub(crate) fn badge_of(link: &Value) -> Option<(u64, LinkBadge)> {
     let component = link["component"].as_u64()?;
     let file = link["file"].as_str()?.to_string();
+    let name = |path: &Value| path.as_str().map(|path| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string());
+    let below: Vec<(String, String)> =
+        link["changed_below"].as_array().into_iter().flatten().filter_map(|b| Some((name(&b["file"])?, name(&b["held_by"])?))).collect();
     let (state, note) = match (link["found"].as_bool(), link["changed"].as_bool()) {
         (Some(false), _) => (LinkState::Missing, Some("ui.link_missing")),
         (Some(true), Some(true)) => (LinkState::Changed, Some("ui.link_changed")),
+        (Some(true), _) if !below.is_empty() => (LinkState::ChangedBelow, None),
         (Some(true), _) => (LinkState::Linked, None),
         (None, _) if link.get("host").is_some() => (LinkState::Unchecked, Some("ui.link_not_checked_network")),
         (None, _) => (LinkState::Unchecked, Some("ui.link_not_checked")),
     };
-    Some((component, LinkBadge { state, note, file }))
+    Some((component, LinkBadge { state, note, file, below, left_out: link["linked_bodies"] == false }))
 }

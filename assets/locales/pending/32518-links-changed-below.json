@@ -1,0 +1,42 @@
+{
+  "en": {
+    "ui.link_bodies_left_out": "Saved without the bodies of its own links.",
+    "ui.link_changed_below": "{file} has changed since {design} last read it. Open {design}, update its links and save it.",
+    "ui.link_changed_below_more": "{count} more files further down have changed."
+  },
+  "ar": {
+    "ui.link_bodies_left_out": "حُفظ من دون أجسام ارتباطاته.",
+    "ui.link_changed_below": "تغيّر {file} منذ آخر قراءة له من {design}. افتح {design} وحدّث ارتباطاته واحفظه.",
+    "ui.link_changed_below_more": "تغيّر {count} من الملفات الأخرى في المستويات الأدنى."
+  },
+  "de": {
+    "ui.link_bodies_left_out": "Ohne die Körper der eigenen Verknüpfungen gespeichert.",
+    "ui.link_changed_below": "{file} wurde geändert, seit {design} sie zuletzt gelesen hat. {design} öffnen, die Verknüpfungen aktualisieren und speichern.",
+    "ui.link_changed_below_more": "{count} weitere Dateien darunter wurden geändert."
+  },
+  "he": {
+    "ui.link_bodies_left_out": "נשמר ללא הגופים של הקישורים שלו.",
+    "ui.link_changed_below": "הקובץ {file} השתנה מאז ש-{design} קרא אותו לאחרונה. יש לפתוח את {design}, לעדכן את הקישורים שלו ולשמור.",
+    "ui.link_changed_below_more": "עוד {count} קבצים ברמות נמוכות יותר השתנו."
+  },
+  "ja": {
+    "ui.link_bodies_left_out": "リンク先のボディを含めずに保存されています。",
+    "ui.link_changed_below": "{design} が最後に読み込んだ後に {file} が変更されました。{design} を開き、リンクを更新して保存してください。",
+    "ui.link_changed_below_more": "さらに下の階層のファイル {count} 件も変更されています。"
+  },
+  "ko": {
+    "ui.link_bodies_left_out": "자체 링크의 바디 없이 저장되었습니다.",
+    "ui.link_changed_below": "{design}이(가) 마지막으로 읽은 후 {file}이(가) 변경되었습니다. {design}을(를) 열고 링크를 업데이트한 다음 저장하세요.",
+    "ui.link_changed_below_more": "하위 단계의 파일 {count}개가 더 변경되었습니다."
+  },
+  "vi": {
+    "ui.link_bodies_left_out": "Đã lưu mà không kèm các khối của liên kết bên trong.",
+    "ui.link_changed_below": "{file} đã thay đổi kể từ lần cuối {design} đọc tệp này. Hãy mở {design}, cập nhật các liên kết rồi lưu lại.",
+    "ui.link_changed_below_more": "Còn {count} tệp khác ở cấp dưới đã thay đổi."
+  },
+  "zh": {
+    "ui.link_bodies_left_out": "保存时未包含其自身链接的实体。",
+    "ui.link_changed_below": "自 {design} 上次读取以来，{file} 已更改。请打开 {design}，更新其链接并保存。",
+    "ui.link_changed_below_more": "下层还有 {count} 个文件已更改。"
+  }
+}

@@ -3981,6 +3981,56 @@ fn update_links_names_a_nested_part_newer_than_the_linked_subassembly_holds() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `component.links` with `nested` names a file that changed at any depth, with the design that
+/// holds its older bodies, and says how each linked design was saved (#32518).
+#[test]
+fn links_name_what_changed_at_every_level_below_a_linked_design() {
+    let dir = scratch("below");
+    let file = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let (part, unit, machine) = (file("part.sc"), file("unit.sc"), file("machine.sc"));
+    let part_of = |height: f64| save_part(Path::new(&part), [40.0, 20.0, height], "Plate", "PL-1");
+    part_of(5.0);
+    let link = |design: &str, of: &str| {
+        let mut s = Session::default();
+        run(&mut s, "component.insert_design", json!({"path": of, "structure": true}));
+        run(&mut s, "file.save", json!({"path": design}));
+        s
+    };
+    let mut u = link(&unit, &part);
+    let mut m = link(&machine, &unit);
+    let mut s = Session::default();
+    run(&mut s, "component.insert_design", json!({"path": machine, "name": "Machine", "structure": true}));
+    run(&mut s, "component.insert_design", json!({"path": part, "name": "Loose"}));
+    let below = |s: &mut Session| {
+        let reply = run(s, "component.links", json!({"nested": true}));
+        let links = reply["links"].as_array().unwrap().clone();
+        assert!(links[1].get("linked_bodies").is_none() && links[1]["changed_below"] == json!([]), "the part links nothing: {reply}");
+        (links[0]["changed"].clone(), links[0]["linked_bodies"].clone(), links[0]["changed_below"].clone())
+    };
+    assert_eq!(below(&mut s), (json!(false), json!(true), json!([])));
+    let plain = run(&mut s, "component.links", json!({}));
+    assert!(plain["links"][0].get("changed_below").is_none(), "only when asked: {plain}");
+
+    // The part, two levels below the machine: the unit holds the older one.
+    part_of(8.0);
+    assert_eq!(below(&mut s), (json!(false), json!(true), json!([{"file": part, "held_by": unit}])));
+    // The unit takes it and is saved: now the machine is behind.
+    run(&mut u, "component.update_links", json!({}));
+    run(&mut u, "file.save", json!({}));
+    assert_eq!(below(&mut s), (json!(false), json!(true), json!([{"file": unit, "held_by": machine}])));
+    // The machine too: this design's own link is behind, and nothing below it is.
+    run(&mut m, "component.update_links", json!({}));
+    run(&mut m, "file.save", json!({}));
+    assert_eq!(below(&mut s), (json!(true), json!(true), json!([])));
+
+    // A machine saved without linked bodies reads the unit as it opens. What the unit holds counts.
+    run(&mut m, "file.save", json!({"linked_bodies": false}));
+    part_of(9.0);
+    assert_eq!(below(&mut s).1, json!(false));
+    assert_eq!(below(&mut s).2, json!([{"file": part, "held_by": unit}]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A subassembly saved without its linked bodies reads its part again as it opens: the assembly
 /// takes the new part and has no older bodies to name.
 #[test]

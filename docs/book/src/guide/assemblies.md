@@ -801,8 +801,12 @@ be carried over (folder, placement and weld suppression columns, for one), or, w
 table already, the rows that stay behind in the linked file. One
 undo step. `component.links` lists the links, whether their files are found, and whether they changed since
 the assembly last read them (`changed`). When a file can't be reached it also gives a
-`state` (`missing`, `unreadable` or `not_allowed`) and a `reason`. With `component` it gives the
-design file of that one component, also of one inside a linked subassembly. A linked component holds
+`state` (`missing`, `unreadable` or `not_allowed`) and a `reason`. With `nested` it also looks
+inside each linked design: `changed_below` names the files at any depth that changed since the
+design that links them (`held_by`) was saved, and `linked_bodies` says whether the linked design
+was saved with the bodies of its own links. The Browser shows both when you point at the link's
+row; update and save the design it names, then use **Update Links** here. With `component` it
+gives the design file of that one component, also of one inside a linked subassembly. A linked component holds
 the part's bodies only: its timeline, parameters and sheet-metal data (flat pattern, bend
 table) stay in the part's own design. What the link does carry are the values it asks the part
 to be built with: the selected configuration row and `parameters`, a map of the part's user

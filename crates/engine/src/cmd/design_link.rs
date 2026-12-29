@@ -386,7 +386,7 @@ pub(super) fn component_cycle_error(paths: impl IntoIterator<Item = PathBuf>) ->
 const MAX_LINK_EDGES: usize = 65_536;
 const MAX_LINK_PATH_BYTES: usize = 64 << 20;
 // A backstop on disk and decompression work, separate from how much link data we keep.
-const MAX_LINK_SCAN_BYTES: u64 = 2 << 30;
+pub(super) const MAX_LINK_SCAN_BYTES: u64 = 2 << 30;
 
 #[derive(Clone, Copy)]
 struct WalkLimits {

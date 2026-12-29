@@ -30,7 +30,7 @@ use super::design_link::{
 };
 use crate::params::{bad, move3, str_};
 use crate::schema::component_link::{
-    BreakLinkParams, BreakLinkResult, CopiesParams, CopiesResult, DesignInserted, ExtractParams, ExtractResult, InsertDesignParams,
+    BreakLinkParams, BreakLinkResult, ChangedBelow, CopiesParams, CopiesResult, DesignInserted, ExtractParams, ExtractResult, InsertDesignParams,
     InsertDesignResult, JointDeviation, JointDiagnostic, LinkFailure, LinkInfo, LinkModeParams, LinkModeResult, LinkSource, LinksParams, LinksResult,
     MovedOccurrence, RelinkParams, RelinkResult, RemovedMotionLink, ReplaceWithLinkParams, ReplaceWithLinkResult, SetLinkParametersParams,
     SetLinkParametersResult, UpdateLinksParams, UpdateLinksResult,
@@ -218,7 +218,9 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&LINKS_CONTRACT)
         .output(output_schema_for::<LinksResult>)
         .params(
-        "component?: id or name (default: every linked component): only the design file this one is made in; for a component a linked design \
+        "nested?: bool (default false): also look inside each linked design: linked_bodies (whether it was saved with the bodies of its own \
+         links) and changed_below [{file, held_by}] (the files further down that changed since the design held_by read them: update and save \
+         that design first); component?: id or name (default: every linked component): only the design file this one is made in; for a component a linked design \
          keeps, that is the file it is linked to there, at any depth, or else the design that holds it \
          → linked components: component, name, path, importer? ({format, plugin?, version?}: `step`, `kicad` (a board SolidCraft read, with no plugin) or the importer plugin that read the file; for a plugin also available (it is installed and on), installed_version (when it differs or it can't be used) and needs (which plugin and version the link needs and why it can't be used)), configuration (selected row id, omitted when following the saved source state), file (resolved), found (null when the file is on a network location not allowed, \
          or names a device: it is not looked for), changed (whether the file is no longer what this design last read: Update Links \
@@ -9364,6 +9366,83 @@ enum ListEntry {
     },
 }
 
+/// The link lists of the designs `component.links` with `nested` has read, by file: `None` for one
+/// that can't be read. A part linked from many subassemblies is read once.
+type KeptLinksRead = std::collections::HashMap<PathBuf, Option<std::rc::Rc<solidcraft_io::KeptLinks>>>;
+
+/// Fill in what `nested` asks of `links`: how each linked design keeps its own links, and what
+/// changed below it.
+fn look_below(s: &Session, links: &mut [LinkInfo]) {
+    let own = s.path.as_deref();
+    let mut read = KeptLinksRead::new();
+    let mut scan_left = super::design_link::MAX_LINK_SCAN_BYTES;
+    for link in links {
+        let LinkInfo::Looked { importer: None, file, found: Some(true), linked_bodies, changed_below, .. } = link else { continue };
+        if is_cancelled() {
+            return;
+        }
+        let Some(kept) = kept_links(Path::new(file.as_str()), own, &mut read, &mut scan_left) else { continue };
+        *linked_bodies = (!kept.links.is_empty()).then_some(!kept.left_out);
+        *changed_below = Some(files_changed_below(s, PathBuf::from(file.as_str()), &mut read, &mut scan_left));
+    }
+}
+
+/// The links of the design at `file`, which the design at `from` names.
+fn kept_links(file: &Path, from: Option<&str>, read: &mut KeptLinksRead, scan_left: &mut u64) -> Option<std::rc::Rc<solidcraft_io::KeptLinks>> {
+    let file = absolute(file);
+    if let Some(known) = read.get(&file) {
+        return known.clone();
+    }
+    let shown = file.to_string_lossy().into_owned();
+    let links = solidcraft_io::is_design_path(&shown)
+        .then(|| solidcraft_io::read_design_kept_links_file(&shown, from, scan_left).ok().flatten())
+        .flatten()
+        .map(std::rc::Rc::new);
+    read.insert(file, links.clone());
+    links
+}
+
+/// The files at any depth below the design at `top` that are newer than the bodies the design that
+/// links them holds, as [`stale_nested_links`] tells for one level, and under the same rules: a
+/// file that may not be reached or can't be read is not said to be newer. A design saved without
+/// its linked bodies holds none, so only what is further down counts there.
+fn files_changed_below(s: &Session, top: PathBuf, read: &mut KeptLinksRead, scan_left: &mut u64) -> Vec<ChangedBelow> {
+    let mut changed: Vec<ChangedBelow> = Vec::new();
+    let mut seen = std::collections::HashSet::from([absolute(&top)]);
+    let mut next = std::collections::VecDeque::from([top]);
+    while let Some(design) = next.pop_front() {
+        let shown = design.to_string_lossy().into_owned();
+        // Read by the design above it before; the top one by the caller.
+        let Some(Some(kept)) = read.get(&absolute(&design)).cloned() else { continue };
+        let from = Some(shown.as_str());
+        for link in &kept.links {
+            if is_cancelled() {
+                return changed;
+            }
+            if link_refusal(from, &link.path).is_some() {
+                continue;
+            }
+            let file = resolve(from, &link.path);
+            if link.importer && importer_file_refusal(s, &file).is_some() {
+                continue;
+            }
+            if !kept.left_out
+                && let Some(last_read) = &link.file_sha256
+                && file_sha256_against(&file, from, link.importer, last_read).is_some_and(|now| now != *last_read)
+            {
+                let entry = ChangedBelow { file: file.to_string_lossy().into_owned(), held_by: shown.clone() };
+                if !changed.contains(&entry) {
+                    changed.push(entry);
+                }
+            }
+            if !link.importer && seen.insert(absolute(&file)) && kept_links(&file, from, read, scan_left).is_some() {
+                next.push_back(file);
+            }
+        }
+    }
+    changed
+}
+
 /// How many linked designs one inside the other `component.links` follows to a component's file.
 const MAX_NESTED_LINKS: usize = 64;
 
@@ -9456,6 +9535,8 @@ fn nested_link(s: &Session, component: u64, keeper: u64) -> Result<LinkInfo> {
                 found,
                 changed: None,
                 structure,
+                linked_bodies: None,
+                changed_below: None,
                 flexible: Vec::new(),
                 state,
                 reason,
@@ -9637,7 +9718,7 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
         let structure = s.doc.links.get(&c).is_some_and(|link| link.tree.is_some());
         (structure, flexible_occurrences(s, c))
     };
-    let links: Vec<LinkInfo> = entries
+    let mut links: Vec<LinkInfo> = entries
         .into_iter()
         .map(|entry| match entry {
             ListEntry::Empty { c, name, configuration } => {
@@ -9653,6 +9734,8 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
                     found: None,
                     changed: None,
                     structure,
+                    linked_bodies: None,
+                    changed_below: None,
                     flexible,
                     state: None,
                     reason: None,
@@ -9671,6 +9754,8 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
                     found: None,
                     changed: None,
                     structure,
+                    linked_bodies: None,
+                    changed_below: None,
                     flexible,
                     state: Some(LinkState::NotAllowed),
                     reason: Some(reason),
@@ -9755,6 +9840,8 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
                     found,
                     changed,
                     structure,
+                    linked_bodies: None,
+                    changed_below: None,
                     flexible,
                     state,
                     reason,
@@ -9766,6 +9853,9 @@ fn list_links(s: &mut Session, p: &Value) -> Result<Value> {
         s.last_link_stamps.append(&mut recorded_stamps);
     } else {
         s.last_link_stamps = recorded_stamps;
+    }
+    if p.get("nested").and_then(Value::as_bool).unwrap_or(false) {
+        look_below(s, &mut links);
     }
     for (component, path, digest, read) in observations {
         crate::plugin::record_link_change(s, component, path, digest, read);
