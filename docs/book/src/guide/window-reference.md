@@ -156,7 +156,9 @@ Origin (when hidden) and Features; on a component, folder or group, **Expand Bel
 Visible Below** and **Collapse Below** open or close only the rows under it. **Expand All**
 (`Alt+Shift+E`), **Expand All Visible** and **Collapse All** (`Alt+Shift+C`) for the whole
 tree are also in the Browser panel's **⋯** menu and can be rebound in **Preferences › Keyboard
-Shortcuts**. Browser search (`Ctrl+F`) matches group names too.
+Shortcuts**. Browser search (`Ctrl+F`) matches group names too. `Ctrl+F` works with the pointer over
+the Browser; give **Open Browser Search** a key there, and that one opens the search wherever the
+pointer is, showing the Browser first if it is hidden.
 
 Components start closed, so a large assembly opens as a
 short list; open one with its fold arrow, or use **Find in Browser** on a body to open the rows

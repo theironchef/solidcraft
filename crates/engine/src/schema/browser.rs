@@ -1453,6 +1453,15 @@ pub enum Isolated {
     Paths(Vec<Vec<u64>>),
 }
 
+/// `browser.search` takes nothing: it opens the search field of the app's Browser.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct BrowserSearchParams {}
+
+/// Never produced: headless calls are refused, and the app opens its own field.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BrowserSearchResult {}
+
 /// `browser.show_hidden_at` (#24208): a ray in world space, as the view casts it under the
 /// cursor. The app fills it in when the command is started by its key or from command search.
 #[derive(Debug, Deserialize, JsonSchema)]

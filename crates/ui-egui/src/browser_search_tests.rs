@@ -695,6 +695,49 @@ fn ctrl_f_over_the_browser_takes_the_keyboard() {
     assert_eq!(count("Column web"), 2);
 }
 
+/// #33831: Open Browser Search has no key until it is given one. That key then works wherever the
+/// pointer is, shows a hidden Browser, and types nothing itself.
+#[test]
+fn a_key_of_its_own_opens_the_search_from_anywhere() {
+    let mut h = assembly();
+    assert_eq!(crate::keymap::effective(&h.app, "browser.search"), None, "no key by default");
+    crate::keymap::bind(&mut h.app, "browser.search", "J", true).unwrap();
+    h.app.run("view.browser", json!({"visible": false})).unwrap();
+    h.frames(3);
+    assert!(!crate::browser::panel_open(&h.app) && handle_at("row:Document Settings").is_none(), "the Browser is hidden");
+    let middle = h.ctx.content_rect().center();
+    for _ in 0..2 {
+        h.call("ui.move", json!({"x": middle.x, "y": middle.y}));
+        h.frames(1);
+        h.call("ui.key", json!({"key": "J"}));
+        h.frames(3);
+        assert!(handle_at("browser:search").is_some() && crate::browser_search::field_focused(&h.ctx), "the field is there and has the cursor");
+        assert_eq!(h.app.tree.search.text, "", "the key itself is not typed");
+        h.call("ui.text", json!({"text": "web"}));
+        h.frames(2);
+        assert_eq!((h.app.tree.search.text.as_str(), count("Column web")), ("web", 2));
+        // Again, with the Browser there already and the search ended.
+        h.call("ui.key", json!({"key": "Escape"}));
+        h.frames(2);
+        assert!(handle_at("browser:search").is_none(), "Esc ends the search");
+    }
+}
+
+/// In Render, whose Browser has a search of its own, the command opens that one.
+#[test]
+fn open_browser_search_in_render_opens_renders_own() {
+    let mut h = assembly();
+    h.call("ui.workspace", json!({"workspace": "render"}));
+    h.frames(3);
+    h.app.start("browser.search");
+    h.frames(3);
+    assert!(h.app.render_workspace.view.search_objects && h.ctx.text_edit_focused());
+    h.call("ui.text", json!({"text": "washer"}));
+    h.frames(2);
+    assert_eq!(h.app.render_workspace.view.object_query, "washer");
+    assert!(!h.app.tree.search.on() && !crate::browser_search::bar_shown(&h.app));
+}
+
 /// In the magnifier's mode Ctrl+F opens the bar first, unfolding its card.
 #[test]
 fn ctrl_f_opens_a_bar_that_waits() {

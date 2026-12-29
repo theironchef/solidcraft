@@ -37,6 +37,7 @@ const REPAIR_CONTRACT: TypedContract<RepairParams> = TypedContract::new();
 const UNITS_CONTRACT: TypedContract<DocumentUnitsParams> = TypedContract::new();
 const CERTIFY_CONTRACT: TypedContract<DocumentCertifyGeometryParams> = TypedContract::new();
 const FIND_CONTRACT: TypedContract<FindParams> = TypedContract::new();
+const SEARCH_CONTRACT: TypedContract<BrowserSearchParams> = TypedContract::new();
 const RENAME_BODY_CONTRACT: TypedContract<BodyRenameParams> = TypedContract::new();
 const GROUP_CONTRACT: TypedContract<BrowserGroupParams> = TypedContract::new();
 const UNGROUP_CONTRACT: TypedContract<BrowserUngroupParams> = TypedContract::new();
@@ -314,6 +315,13 @@ pub static COMMANDS: &[CommandSpec] = &[
          omit all for the whole tree: every placement, folder and group at every level. The row it starts from (the design row for the whole tree) stays open, so its first level remains visible. \
          Display only; not an undo step → open, open_by_default, closed_by_default",
     ),
+    CommandSpec::new("browser.search", "Open Browser Search", crate::checked!("browser.search", search_in_app))
+        .icon("zoom")
+        .noundo()
+        .doc_only()
+        .contract(&SEARCH_CONTRACT)
+        .output(output_schema_for::<BrowserSearchResult>)
+        .params("Open the Browser's search in the app, with the cursor in its field, wherever the pointer is (no key by default). Headless calls are refused without changing the design: browser.find searches there"),
     CommandSpec::new("browser.find", "Search the Browser", crate::checked!("browser.find", find))
         .icon("filter")
         .noundo()
@@ -823,6 +831,11 @@ fn feature_item(f: &solidcraft_doc::Feature) -> Option<Shown> {
         return Some(Shown::Sketch(f.id));
     }
     f.kind.is_construction().then(|| Shown::Origin(f.name.clone()))
+}
+
+/// The Browser's search field is the app's: `SolveApp::start` opens it (#33831).
+fn search_in_app(_s: &mut Session, _p: &Value) -> Result<Value> {
+    Err(EngineError::Other("browser.search opens the Browser's search in the app; in a headless session browser.find searches the design".into()))
 }
 
 fn find(s: &mut Session, p: &Value) -> Result<Value> {

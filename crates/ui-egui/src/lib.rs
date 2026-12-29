@@ -3895,6 +3895,10 @@ impl SolveApp {
             shortcut_box::open(self, None);
             return;
         }
+        if id == "browser.search" {
+            browser::start_search(self);
+            return;
+        }
         timeline::stop_playback(self);
         // A file is loading: the design waits for it.
         if self.file_load_holds() || self.file_picker.is_some() {

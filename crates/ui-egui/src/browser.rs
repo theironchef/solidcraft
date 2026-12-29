@@ -2377,6 +2377,18 @@ fn show_search(app: &mut SolveApp) {
     app.tree.search.show();
 }
 
+/// The Open Browser Search command (#33831): shows the Browser if it is hidden and puts the cursor
+/// in its search field, wherever the pointer is. In Render, whose Browser has a search of its own,
+/// in that one.
+pub(crate) fn start_search(app: &mut SolveApp) {
+    if crate::render_workspace::active(app) {
+        crate::render_workspace::start_object_search(app);
+        return;
+    }
+    app.ui.show_browser = true;
+    show_search(app);
+}
+
 /// The panel header's magnifier: ends the search when its bar is shown, otherwise shows the bar.
 pub(crate) fn magnifier(app: &mut SolveApp) {
     if crate::browser_search::bar_shown(app) {

@@ -437,6 +437,8 @@ pub struct ViewState {
     pub(crate) browser_open: bool,
     pub(crate) by_look: bool,
     pub(crate) search_objects: bool,
+    /// The search field takes the keyboard when it is next drawn.
+    focus_object_query: bool,
     pub(crate) object_query: String,
     draft: RenderSetup,
     dirty: bool,
@@ -574,6 +576,7 @@ impl Default for ViewState {
             browser_open: true,
             by_look: false,
             search_objects: false,
+            focus_object_query: false,
             object_query: String::new(),
             draft: RenderSetup::default(),
             dirty: false,
@@ -1504,6 +1507,17 @@ pub(crate) fn apply_browser_controls(app: &mut SolveApp, value: &serde_json::Val
     }
 }
 
+/// Shows the Render Browser's search and puts the cursor in it (Open Browser Search, #33831).
+pub(crate) fn start_object_search(app: &mut SolveApp) {
+    app.render_workspace.view.browser_open = true;
+    crate::browser::reveal_shared_panel(app, "render-browser");
+    if let Err(why) = app.run("view.render_browser", json!({"search": true})) {
+        app.set_status(why, true);
+        return;
+    }
+    app.render_workspace.view.focus_object_query = true;
+}
+
 /// Local Browser-card content, never a new workspace or an alternative model tree.
 pub(crate) fn browser_mode(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
     if !active(app) {
@@ -1511,9 +1525,13 @@ pub(crate) fn browser_mode(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
     }
     if app.render_workspace.view.search_objects {
         let mut query = app.render_workspace.view.object_query.clone();
+        let focus = std::mem::take(&mut app.render_workspace.view.focus_object_query);
         crate::ui_kit::scope(ui, |ui| {
             let response = crate::ui_kit::search_field(ui, ui.scope_id().with("render:tree:query"), &mut query, tr!("render.tree_search"));
             crate::panel_runtime::register_content_focus(ui.ctx(), &response);
+            if focus {
+                response.request_focus();
+            }
             if response.changed() {
                 let _ = app.run("view.render_browser", json!({"query":query}));
             }

@@ -1,0 +1,32 @@
+{
+  "en": {
+    "cmd.browser_search": "Open Browser Search"
+  },
+  "ar": {
+    "cmd.browser_search": "فتح البحث في المستعرض"
+  },
+  "de": {
+    "cmd.browser_search": "Browsersuche öffnen"
+  },
+  "es": {
+    "cmd.browser_search": "Abrir la búsqueda del explorador"
+  },
+  "fr": {
+    "cmd.browser_search": "Ouvrir la recherche du navigateur"
+  },
+  "he": {
+    "cmd.browser_search": "פתיחת החיפוש בעץ התכן"
+  },
+  "ja": {
+    "cmd.browser_search": "ブラウザの検索を開く"
+  },
+  "ko": {
+    "cmd.browser_search": "브라우저 검색 열기"
+  },
+  "vi": {
+    "cmd.browser_search": "Mở tìm kiếm trong Trình duyệt"
+  },
+  "zh": {
+    "cmd.browser_search": "打开浏览器搜索"
+  }
+}

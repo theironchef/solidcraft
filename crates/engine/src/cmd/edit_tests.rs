@@ -3542,6 +3542,11 @@ fn assistant_toggle_is_refused_headlessly_without_changing_the_document() {
     // Command search likewise (#12190): S is its default key, not a reserved one.
     let error = s.execute("ui.palette", &json!({})).unwrap_err().to_string();
     assert!(error.contains("headless session"), "{error}");
+    // So is the Browser's search (#33831), which has no key until it is given one.
+    let error = s.execute("browser.search", &json!({})).unwrap_err().to_string();
+    assert!(error.contains("headless session") && error.contains("browser.find"), "{error}");
+    let spec = crate::find_command("browser.search").unwrap();
+    assert_eq!((spec.shortcut, spec.tab, spec.undoable), (None, "", false));
     assert_eq!((s.doc.to_json(), s.undo.len()), before);
     let spec = crate::find_command("ui.palette").unwrap();
     assert_eq!((spec.shortcut, spec.tab, spec.undoable), (Some("S"), "", false));
