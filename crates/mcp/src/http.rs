@@ -435,10 +435,10 @@ mod tests {
     /// app's revision doesn't show (#31720).
     #[test]
     fn an_edit_over_the_bridge_after_another_clients_edit_says_so() {
-        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
         solidcraft_engine_app::install();
-        let revision = Arc::new(AtomicU64::new(1));
-        let rev = Arc::clone(&revision);
+        let (revision, filleting) = (Arc::new(AtomicU64::new(1)), Arc::new(AtomicBool::new(false)));
+        let (rev, at_work) = (Arc::clone(&revision), Arc::clone(&filleting));
         let (app, _seen) = crate::tests::scripted_app(move |req| match (req["method"].as_str(), req["params"]["command"].as_str()) {
             (Some("engine.execute"), Some("solid.fillet")) => crate::tests::running(),
             (Some("engine.execute"), Some("solid.box")) => {
@@ -447,8 +447,8 @@ mod tests {
             }
             (Some("engine.execute"), _) => json!({"ok": true, "result": {}}),
             (Some("document.revision"), _) => json!({"ok": true, "result": {"document_id": "one", "revision": rev.load(Ordering::SeqCst)}}),
-            // The fillet is at work until the test gives it its revision.
-            (Some("control.pending"), _) if rev.load(Ordering::SeqCst) >= 100 => {
+            // The fillet is at work until the test ends it.
+            (Some("control.pending"), _) if !at_work.load(Ordering::SeqCst) => {
                 json!({"ok": true, "result": {"pending": 1, "method": "engine.execute", "done": true, "reply": {"ok": true, "result": {}}}})
             }
             (Some("control.pending"), _) => json!({"ok": true, "result": {"pending": 1, "method": "engine.execute", "done": false}}),
@@ -476,16 +476,36 @@ mod tests {
 
         // The app is still at work when A gets the reply; A asks `pending` for the result later.
         assert!(!ok(&a, "execute", json!({"command": "document.revision", "params": {}})));
-        let (_, rpc) = told(addr, token, &a, "execute", &json!({"command": "solid.fillet", "params": {}}));
-        assert!(rpc.to_string().contains(crate::backend::STILL_RUNNING), "{rpc}");
-        revision.store(100, Ordering::SeqCst);
+        let start_fillet = || {
+            filleting.store(true, Ordering::SeqCst);
+            let (_, rpc) = told(addr, token, &a, "execute", &json!({"command": "solid.fillet", "params": {}}));
+            assert!(rpc.to_string().contains(crate::backend::STILL_RUNNING), "{rpc}");
+        };
+        let end_fillet = || {
+            revision.fetch_add(1, Ordering::SeqCst);
+            filleting.store(false, Ordering::SeqCst);
+        };
+        start_fillet();
+        end_fillet();
         assert!(!ok(&a, "pending", json!({})), "its own edit is no news");
         assert!(ok(&b, "execute", a_box()), "A's edit is done");
         assert!(!ok(&b, "execute", a_box()), "told once");
 
-        // Saved to another file: the same design and revision.
+        // B's edit is the very call that waits for A's to end: each is told of the other's.
+        assert!(ok(&a, "execute", a_box()));
+        start_fillet();
+        end_fillet();
+        assert!(ok(&b, "execute", a_box()), "A's edit is done");
+        assert!(ok(&a, "execute", a_box()), "B's edit after it");
+        assert!(ok(&b, "execute", a_box()));
+
+        // Saved to another file: the same design and revision. The id in any case.
         assert!(ok(&a, "execute", json!({"command": "file.save_as", "params": {"path": "/designs/other.sc"}})));
         assert!(ok(&b, "execute", a_box()), "the next save goes to A's file");
+        assert!(ok(&a, "execute", a_box()));
+        assert!(ok(&b, "execute", a_box()));
+        assert!(ok(&a, "execute", json!({"command": "FILE.SAVE_AS", "params": {"path": "/designs/third.sc"}})));
+        assert!(ok(&b, "execute", a_box()), "in capitals too");
         // A read that names the design by its id, and one of another tab.
         assert!(!ok(&a, "execute", json!({"command": "document.revision", "document": "two", "params": {}})));
         assert!(ok(&a, "execute", a_box()), "it read another design");

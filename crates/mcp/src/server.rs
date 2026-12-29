@@ -21,6 +21,7 @@ use crate::backend::{Backend, DesignState};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::backend::{ChangeEvent, Remote, SubscribeOutcome};
 use crate::options::Options;
+use crate::shared_design::Outcome;
 use crate::tools::{ASSISTANT_TOOLS, CONJURE_TOOLS, CORE_TOOLS, CallContext, call_tool_with_context, tool_definitions_with};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::tools::{call_tool_with, text_result};
@@ -419,13 +420,16 @@ The user's current selection comes with every reply when connected to the deskto
 
 /// The design files a call opens or saves (#7181): `open` and `save`, and the commands they run
 /// (`doc.open`, `file.save`, `file.save_as`) through `execute` or as `batch` steps. Each reads or
-/// writes the file it names through the agent's scope.
+/// writes the file it names through the agent's scope. A command's id is resolved as the engine
+/// resolves it, in capitals too.
 fn design_files(name: &str, args: &Value) -> Vec<String> {
+    let files = |id: &str| solidcraft_engine::find_command(id).is_some_and(|spec| matches!(spec.id, "doc.open" | "file.save" | "file.save_as"));
     let step = |command: &str, params: &Value| {
         let params = match command {
-            "open" | "save" | "doc.open" | "file.save" | "file.save_as" => params,
-            "execute" if matches!(params["command"].as_str(), Some("doc.open" | "file.save" | "file.save_as")) => &params["params"],
-            "call_command" if matches!(params["id"].as_str(), Some("doc.open" | "file.save" | "file.save_as")) => &params["params"],
+            "open" | "save" => params,
+            "execute" if params["command"].as_str().is_some_and(files) => &params["params"],
+            "call_command" if params["id"].as_str().is_some_and(files) => &params["params"],
+            id if files(id) => params,
             _ => return None,
         };
         params["path"].as_str().map(str::to_owned)
@@ -1051,8 +1055,16 @@ impl Tools for Agent {
                 && !dry_run_batch
                 && args.get("document").is_none_or(Value::is_null)
                 && !design_files(name, args).is_empty();
-            let running = Self::result_says(&result, crate::backend::STILL_RUNNING);
-            if self.shared.after(self.backend.as_mut(), before, running, saved)
+            let outcome = if Self::result_says(&result, crate::backend::STILL_RUNNING) {
+                Outcome::Running
+            } else if result["isError"] == true {
+                Outcome::Refused
+            } else if saved {
+                Outcome::Saved
+            } else {
+                Outcome::Done
+            };
+            if self.shared.after(self.backend.as_mut(), before, outcome)
                 && let Some(content) = result.get_mut("content").and_then(Value::as_array_mut)
             {
                 content.push(json!({"type": "text", "text": crate::shared_design::NOTE}));

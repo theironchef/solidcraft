@@ -21,8 +21,8 @@ pub(crate) const NOTE: &str = "Another client of this server changed the design 
 pub(crate) struct Mark {
     /// `None`: it could not be asked for (an app at work, or none).
     design: Option<(String, u64)>,
-    /// Only a design in this process says it. Over the bridge `saved` of [`SharedDesign::after`]
-    /// stands in for it.
+    /// Only a design in this process says it. Over the bridge [`Outcome::Saved`] stands in
+    /// for it.
     path: Option<String>,
 }
 
@@ -34,6 +34,17 @@ impl Mark {
     fn differs(&self, before: &Self) -> bool {
         self.path != before.path || matches!((&self.design, &before.design), (Some(now), Some(then)) if now != then)
     }
+}
+
+/// How a call that may change the design ended.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Outcome {
+    Done,
+    /// Done, and it saved the design to a file it named, where [`Mark`] can't tell.
+    Saved,
+    /// The app is still at work on it.
+    Running,
+    Refused,
 }
 
 /// How often clients changed the design, and how much of it each has seen.
@@ -74,19 +85,21 @@ impl SharedDesign {
     }
 
     /// After such a call: whether another client had changed the design since this one last saw
-    /// it. From here on this client has seen it. `running`: the app is still at work on the call.
-    /// `saved`: the call saved the design to a file it named, where `Mark` can't tell.
-    pub(crate) fn after(&mut self, b: &mut dyn Backend, before: Option<Mark>, running: bool, saved: bool) -> bool {
+    /// it. From here on this client has seen it.
+    pub(crate) fn after(&mut self, b: &mut dyn Backend, before: Option<Mark>, outcome: Outcome) -> bool {
         let Some(client) = self.client.clone() else { return false };
         let now = before.is_some().then(|| Mark::take(b));
+        // This call waited for another client's edit to end: the design between the two was never
+        // seen, so a call that went through counts as a change of its own.
+        let waited = self.unsettled.as_ref().is_some_and(|(other, _)| *other != client) && matches!(outcome, Outcome::Done | Outcome::Saved);
         if let Some(now) = &now {
             self.settle(now);
         }
         let behind = self.seen.get(&client).is_some_and(|seen| *seen < self.changes);
         if let (Some(before), Some(now)) = (before, now) {
-            if saved || now.differs(&before) {
+            if waited || outcome == Outcome::Saved || now.differs(&before) {
                 self.changes += 1;
-            } else if running && now.design.is_none() && before.design.is_some() {
+            } else if outcome == Outcome::Running && now.design.is_none() && before.design.is_some() {
                 self.unsettled = Some((client.clone(), before));
             }
         }
