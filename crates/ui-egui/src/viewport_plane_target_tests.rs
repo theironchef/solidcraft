@@ -73,6 +73,25 @@ fn double_clicking_an_origin_plane_of_a_design_with_something_in_it_selects_it()
     }
 }
 
+/// A sketch open on a drawing's sheet stays open: in the design, empty again, a double-click on an origin plane is
+/// not taken for a new sketch (#37113).
+#[test]
+fn double_clicking_an_origin_plane_leaves_a_sheet_sketch_open() {
+    let mut h = Harness::new();
+    h.app.run("solid.box", json!({"length":5,"width":5,"height":5})).unwrap();
+    crate::workspace::enter(&mut h.app, "drawing").unwrap();
+    h.app.run("drawing.create", json!({})).unwrap();
+    let maker = h.app.session.doc.features[0].id;
+    h.app.run("timeline.delete", json!({"feature": maker})).unwrap();
+    let sheet = h.app.session.drawing("test").unwrap().sheets[0].id;
+    h.app.run("drawing.sketch.create", json!({"owner": solidcraft_engine::doc::ids::encode(sheet)})).unwrap();
+    crate::workspace::enter(&mut h.app, "design").unwrap();
+    assert!(h.app.session.active_sheet_sketch.is_some() && h.app.session.doc.features.is_empty());
+    assert!(!crate::dialogs::sketch_on_double_click(&mut h.app, "XY"));
+    assert!(h.app.session.active_sheet_sketch.is_some(), "the sheet sketch waits");
+    assert!(h.app.session.active_sketch.is_none() && h.app.dialog.is_none());
+}
+
 /// A box at the origin: the three origin plane squares lie on or behind its faces from every
 /// view (#5431).
 fn box_at_origin() -> Harness {

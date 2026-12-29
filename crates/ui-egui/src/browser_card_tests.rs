@@ -3451,7 +3451,12 @@ fn double_clicking_an_origin_plane_row_starts_the_first_sketch() {
         h.frames(4);
         h.step(&json!({"click":{"handle":"row:XZ"},"double":true})).unwrap();
         h.settle();
-        assert_eq!(h.app.session.active_sketch.is_some(), empty);
+        let plane = h.app.session.active_sketch.map(|id| match &h.app.session.doc.feature(id).unwrap().kind {
+            solidcraft_engine::doc::FeatureKind::Sketch { plane: solidcraft_engine::doc::PlaneRef::Flipped { base, .. }, .. } => (**base).clone(),
+            solidcraft_engine::doc::FeatureKind::Sketch { plane, .. } => plane.clone(),
+            other => panic!("not a sketch: {other:?}"),
+        });
+        assert_eq!(plane, empty.then(|| solidcraft_engine::doc::PlaneRef::Origin { name: "XZ".into() }));
         assert!(h.app.dialog.is_none());
         if !empty {
             assert_eq!(h.app.session.selection, [solidcraft_engine::Sel::Plane { name: "XZ".into(), feature: None }]);

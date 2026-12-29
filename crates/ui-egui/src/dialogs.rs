@@ -10793,18 +10793,20 @@ pub fn start_sketch(app: &mut SolveApp, sel: &Sel) -> Result<(), String> {
 
 /// Origin plane `name` double-clicked, in the view or on its Browser row: in a design that holds
 /// nothing yet, the first sketch starts on it (#37113), as its menu's Create Sketch does. In any
-/// other design a double-click on it stays two clicks. Whether it started one.
+/// other design a double-click on it stays two clicks, and so it does
+/// while a tool, a dialog or a sketch is open, a drawing's sheet sketch too. Whether it took the double-click:
+/// the plane is then selected already.
 pub(crate) fn sketch_on_double_click(app: &mut SolveApp, name: &str) -> bool {
     let doc = &app.session.doc;
     let empty = doc.features.is_empty() && doc.components.is_empty() && doc.canvases.is_empty() && doc.point_clouds.is_empty();
-    if !empty || app.tool.is_some() || app.dialog.is_some() || app.session.active_sketch.is_some() {
+    if !empty || app.tool.is_some() || app.dialog.is_some() || app.session.active_sketch.is_some() || app.session.active_sheet_sketch.is_some() {
         return false;
     }
     if app.run("select.set", json!({ "items": [{"type": "plane", "name": name}] })).is_err() {
         return false;
     }
     app.start("sketch.create");
-    app.session.active_sketch.is_some()
+    true
 }
 
 /// A pen stroke belongs to the view it was pressed in, even before that view takes focus.
