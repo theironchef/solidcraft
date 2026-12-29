@@ -222,6 +222,32 @@ pub fn strip(
     out
 }
 
+/// Whether a drag of a chip or the marker began: with any button but the middle one, which moves the
+/// strip instead ([`pan_with_the_middle_button`]).
+fn grabbed(response: &egui::Response) -> bool {
+    response.drag_started() && !response.drag_started_by(egui::PointerButton::Middle)
+}
+
+/// A drag with the middle mouse button that began on the strip, chips and marker included, moves
+/// the strip along with the pointer (#34140), as it does the 2D timeline. It goes on when the
+/// pointer leaves the strip, until the button is released. The scrollbar under the chips keeps its
+/// own drag.
+fn pan_with_the_middle_button(ui: &egui::Ui, rect: Rect) {
+    let (held, origin, delta) = ui.input(|i| (i.pointer.button_down(egui::PointerButton::Middle), i.pointer.press_origin(), i.pointer.delta().x));
+    if !held {
+        return;
+    }
+    let chips = ui.clip_rect().intersect(rect.with_max_y(rect.top() + CHIP_TOP + CHIP_SIZE));
+    if origin.is_none_or(|at| !chips.contains(at) || ui.ctx().layer_id_at(at) != Some(ui.layer_id())) {
+        return;
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    if delta != 0.0 {
+        ui.scroll_with_delta_animation(vec2(delta, 0.0), egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
+}
+
 fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents) -> StripOut {
     let t = Tokens::get();
     let drag_id = ui.scope_id().with("tl_drag");
@@ -277,7 +303,7 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
     if let (Some(mr), Some(grab)) = (marker_rect, grab) {
         solidcraft_ui_registry::publish_rect(bar.handles.marker, mr);
         let resp = ui.interact(grab, ui.scope_id().with("tl_marker"), Sense::drag());
-        if resp.drag_started() {
+        if grabbed(&resp) {
             drag = Some(Drag::Marker);
         }
         if resp.hovered() {
@@ -286,6 +312,7 @@ fn lay_out(ui: &mut egui::Ui, bar: Bar, rect: Rect, contents: &mut dyn Contents)
         crate::history_marker(&p, mr, false, bar.accent);
         resp.backing_on_hover_text(bar.marker_tip);
     }
+    pan_with_the_middle_button(ui, rect);
     let content_end = contents.trailing(ui, &p, end, rect).max(end);
     // The scroll range follows the drawn content (the chips don't take layout space themselves).
     ui.allocate_exact_size(vec2((content_end - origin).max(0.0), rect.height()), Sense::hover());
@@ -511,7 +538,7 @@ impl Strip<'_, '_> {
             let t = Tokens::get();
             self.painter.circle_filled(pos2(br.center().x, br.bottom() + t.space_3), t.space_2, self.bar.accent.color);
         }
-        if self.bar.reorder && resp.drag_started() {
+        if self.bar.reorder && grabbed(&resp) {
             self.drag = Some(Drag::Step(step.id));
         }
         let resp = resp.backing_on_hover_ui(|ui| (step.tip)().show(ui));

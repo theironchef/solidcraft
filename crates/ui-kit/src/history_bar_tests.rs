@@ -973,3 +973,66 @@ fn a_names_row_last_edited_has_an_accent_edge_on_its_plain_fill() {
     assert_eq!((row.fill, row.stroke.color), (egui::Color32::TRANSPARENT, accent.color));
     assert!(row.stroke.width > 0.0);
 }
+
+/// #34140: a drag with the middle button moves the strip with the pointer, wherever on it the drag
+/// began, and neither selects, reorders nor rolls anything.
+#[test]
+fn a_middle_button_drag_moves_the_strip_with_the_pointer() {
+    let labels = many(40);
+    for (from, what) in [("test:S4", "a chip"), ("test:marker", "the marker"), ("gap", "the gap between two chips")] {
+        let mut rig = Rig::new(&labels, 3);
+        rig.rect = Rect::from_min_size(pos2(0.0, 100.0), vec2(300.0, 40.0));
+        rig.frame(Vec::new());
+        let shown = rig.at("test:S7");
+        let from = match from {
+            "test:marker" => rig.marker(),
+            "gap" => rig.at("test:S5") + vec2(-(CHIP_SIZE / 2.0 + 2.0), 0.0),
+            step => rig.at(step),
+        };
+        let mut actions = rig.press(from, PointerButton::Middle, true, Modifiers::NONE);
+        actions.extend(rig.frame(vec![Event::PointerMoved(from - vec2(30.0, 0.0))]));
+        // Past the strip's top the drag goes on.
+        let past = pos2(from.x - 90.0, rig.rect.top() - 50.0);
+        actions.extend(rig.frame(vec![Event::PointerMoved(past)]));
+        // The scroll area shows a scroll it was asked for two frames later.
+        actions.extend(rig.frame(Vec::new()));
+        actions.extend(rig.frame(Vec::new()));
+        assert!(
+            (rig.at("test:S7").x - (shown.x - 90.0)).abs() < 0.5,
+            "from {what}: the strip followed the pointer, S7 {shown:?} → {:?}",
+            rig.at("test:S7")
+        );
+        actions.extend(rig.press(past, PointerButton::Middle, false, Modifiers::NONE));
+        actions.extend(rig.frame(vec![Event::PointerMoved(past - vec2(60.0, 0.0))]));
+        actions.extend(rig.frame(Vec::new()));
+        actions.extend(rig.frame(Vec::new()));
+        assert!((rig.at("test:S7").x - (shown.x - 90.0)).abs() < 0.5, "from {what}: released, the strip stays");
+        assert!(actions.is_empty(), "from {what}: the history is unchanged: {actions:?}");
+    }
+}
+
+/// Dragged past its first step the strip stops there, and a middle press beside the strip that is
+/// then moved over it leaves it alone.
+#[test]
+fn a_middle_button_drag_stops_at_the_start_and_only_begins_on_the_strip() {
+    let labels = many(40);
+    let mut rig = Rig::new(&labels, labels.len());
+    rig.rect = Rect::from_min_size(pos2(0.0, 100.0), vec2(300.0, 40.0));
+    rig.frame(Vec::new());
+    let first = rig.at("test:S0");
+    let on = rig.at("test:S2");
+    rig.press(on, PointerButton::Middle, true, Modifiers::NONE);
+    rig.frame(vec![Event::PointerMoved(on + vec2(80.0, 0.0))]);
+    rig.press(on + vec2(80.0, 0.0), PointerButton::Middle, false, Modifiers::NONE);
+    rig.frame(Vec::new());
+    rig.frame(Vec::new());
+    assert_eq!(rig.at("test:S0"), first, "nothing lies before the first step");
+    let above = pos2(200.0, rig.rect.top() - 40.0);
+    rig.press(above, PointerButton::Middle, true, Modifiers::NONE);
+    rig.frame(vec![Event::PointerMoved(pos2(200.0, rig.rect.center().y))]);
+    rig.frame(vec![Event::PointerMoved(pos2(100.0, rig.rect.center().y))]);
+    rig.press(pos2(100.0, rig.rect.center().y), PointerButton::Middle, false, Modifiers::NONE);
+    rig.frame(Vec::new());
+    rig.frame(Vec::new());
+    assert_eq!(rig.at("test:S0"), first, "the drag began elsewhere");
+}
