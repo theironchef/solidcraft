@@ -241,18 +241,55 @@ enum Part {
 /// lights the feature that made the body at once instead of walking the history on the window
 /// thread. The names are then worked out on a thread of their own ([`name_followed`]), and the
 /// creator lights once they are.
-fn geometry_feature(app: &SolveApp, body: &str, part: Part) -> Option<u64> {
+///
+/// `picked`: it is picked, not only under the pointer. The web build works out names in place, so
+/// there an edge or a vertex the pointer only passes over waits for a click to have them.
+fn geometry_feature(app: &SolveApp, body: &str, part: Part, picked: bool) -> Option<u64> {
+    use solidcraft_engine::doc::naming;
     let world = crate::open_meshing::still_world(app);
     let model_body = world.body(body)?;
     // The faces are looked for only once their names are known: until then they tell nothing.
-    let known = || !imported_mesh(app, model_body) && followed_names(model_body).is_some();
+    let known = || {
+        let names = if picked { followed_names(model_body) } else { naming::face_names_ready(model_body) };
+        !imported_mesh(app, model_body) && names.is_some()
+    };
     let faces = match part {
         Part::Face(index) => vec![index],
         Part::Edge(index) if known() => model_body.body.topology().edge_faces(index),
-        Part::Vertex(at) if known() => solidcraft_engine::doc::naming::faces_at_vertex(model_body, at),
+        Part::Vertex(at) if known() => {
+            let faces = naming::faces_at_vertex(model_body, at);
+            // A vertex picked before a joint moved its part is where the drag began.
+            let began = || crate::viewport::joint_motions::began_world(app)?.body(body).map(|b| naming::faces_at_vertex(b, at));
+            if faces.is_empty() { began().unwrap_or_default() } else { faces }
+        }
         Part::Edge(_) | Part::Vertex(_) => Vec::new(),
     };
     body_feature(app, model_body, faces)
+}
+
+/// The feature that made face `index` of `model_body`, for the mark in the history: as Edit
+/// Feature on the face finds it, and also a feature of another component that cut or joined this
+/// body, which Edit Feature leaves out. An imported body keeps Edit Feature's answer.
+fn face_maker(app: &SolveApp, model_body: &solidcraft_engine::doc::ModelBody, index: usize, names: &[String]) -> Option<u64> {
+    crate::context_menu::face_feature_named(app, model_body, index, names).or_else(|| {
+        let id = solidcraft_engine::doc::persistent_name::made_by(names.get(index)?)?;
+        // An imported body can bring names from the design it was made in: their numbers mean nothing here.
+        let owner = app.session.doc.feature(model_body.feature)?;
+        if matches!(owner.kind, FeatureKind::Import { .. } | FeatureKind::MeshImport { .. }) {
+            return None;
+        }
+        changed_by(app, model_body.definition_name(), id).then_some(id)
+    })
+}
+
+/// Whether feature `id` changed the shape of the body `name` that was there before it: the body
+/// is not the same record after it as before.
+fn changed_by(app: &SolveApp, name: &str, id: u64) -> bool {
+    let results = &app.session.model.results;
+    let Some(at) = results.iter().position(|r| r.id == id) else { return false };
+    let before = at.checked_sub(1).and_then(|i| results.get(i)).and_then(|r| r.state.body(name));
+    let after = results.get(at).and_then(|r| r.state.body(name));
+    before.zip(after).is_some_and(|(before, after)| before.feature == after.feature && !before.body.same(&after.body))
 }
 
 /// [`geometry_feature`] for a body already found: of the features that made `faces` of it, the
@@ -264,9 +301,10 @@ fn body_feature(app: &SolveApp, model_body: &solidcraft_engine::doc::ModelBody, 
     if imported_mesh(app, model_body) {
         return Some(model_body.feature);
     }
-    let made = followed_names(model_body).and_then(|names| {
-        let mut makers: Vec<u64> =
-            faces.into_iter().filter_map(|index| crate::context_menu::face_feature_named(app, model_body, index, &names)).collect();
+    let mut faces = faces.into_iter().peekable();
+    // Without a face there is nothing to work out names for.
+    let made = faces.peek().is_some().then(|| followed_names(model_body)).flatten().and_then(|names| {
+        let mut makers: Vec<u64> = faces.filter_map(|index| face_maker(app, model_body, index, &names)).collect();
         makers.sort_unstable();
         makers.dedup();
         match makers.as_slice() {
@@ -354,8 +392,9 @@ pub(crate) fn name_followed(app: &SolveApp) -> bool {
         }
         _ => None,
     };
+    // The origin's vertex is on no body: the first pick on one is asked, as in [`picked_feature`].
     let picked = app.session.selection.iter().find_map(|s| match s {
-        Sel::Face { body, .. } | Sel::Edge { body, .. } | Sel::Vertex { body, .. } => Some(body.clone()),
+        Sel::Face { body, .. } | Sel::Edge { body, .. } | Sel::Vertex { body, .. } if !body.is_empty() => Some(body.clone()),
         _ => None,
     });
     let whole_feature = matches!(app.viewport.hover, Some(crate::viewport::Hit::Face { .. })) && crate::selection_mode::lights_features(app);
@@ -414,9 +453,9 @@ fn construction_feature(app: &SolveApp, name: &str) -> Option<u64> {
 pub(crate) fn hovered_feature(app: &SolveApp) -> Option<u64> {
     use crate::viewport::Hit;
     match &app.viewport.hover {
-        Some(Hit::Face { body, index, .. }) => geometry_feature(app, body, Part::Face(*index)),
-        Some(Hit::Edge { body, index, .. }) => geometry_feature(app, body, Part::Edge(*index)),
-        Some(Hit::Vertex { body, point }) => geometry_feature(app, body, Part::Vertex(*point)),
+        Some(Hit::Face { body, index, .. }) => geometry_feature(app, body, Part::Face(*index), false),
+        Some(Hit::Edge { body, index, .. }) => geometry_feature(app, body, Part::Edge(*index), false),
+        Some(Hit::Vertex { body, point }) => geometry_feature(app, body, Part::Vertex(*point), false),
         Some(
             Hit::SketchPoint { sketch, .. }
             | Hit::SketchPoint3d { sketch, .. }
@@ -436,9 +475,9 @@ pub(crate) fn hovered_feature(app: &SolveApp) -> Option<u64> {
 pub(crate) fn picked_feature(app: &SolveApp) -> Option<u64> {
     use solidcraft_engine::Sel;
     app.session.selection.iter().find_map(|selection| match selection {
-        Sel::Face { body, index, .. } => geometry_feature(app, body, Part::Face(*index)),
-        Sel::Edge { body, index, .. } => geometry_feature(app, body, Part::Edge(*index)),
-        Sel::Vertex { body, point } => geometry_feature(app, body, Part::Vertex(*point)),
+        Sel::Face { body, index, .. } => geometry_feature(app, body, Part::Face(*index), true),
+        Sel::Edge { body, index, .. } => geometry_feature(app, body, Part::Edge(*index), true),
+        Sel::Vertex { body, point } => geometry_feature(app, body, Part::Vertex(*point), true),
         Sel::Profile { sketch, .. }
         | Sel::ExternalSketchCurve { sketch, .. }
         | Sel::ExternalSketchPoint { sketch, .. }
@@ -4087,6 +4126,98 @@ mod tests {
             assert!(lit(&h, "timeline:Hole"), "left={left}: the step takes the accent");
             assert!(matches!(h.app.session.selection.as_slice(), [Sel::Edge { .. }]), "left={left}: the selection stays the edge");
         }
+    }
+
+    /// The step marked for an edge is the latest one also when that is a cut made while another
+    /// component was active, and a vertex keeps its step while a motion study moves its part (#39569).
+    #[test]
+    fn the_mark_follows_cuts_from_other_components_and_parts_a_study_moves() {
+        use cad_values::Vec3;
+        use solidcraft_engine::Sel;
+        let mut h = Harness::new();
+        let mut run = |command: &str, params: serde_json::Value| h.app.run(command, params).unwrap();
+        run("component.create", json!({"name": "Base", "grounded": true}));
+        run("solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [0, -20, 0]}));
+        run("component.activate", json!({"component": "root"}));
+        run("component.create", json!({"name": "Slide", "grounded": false}));
+        let block = run("solid.box", json!({"length": 20, "width": 20, "height": 10, "body_name": "Plate"}))["feature"].as_u64().unwrap();
+        run("component.activate", json!({"component": "root"}));
+        let cut = run(
+            "solid.box",
+            json!({"length": 5, "width": 5, "height": 30, "corner": [15, 15, -5], "operation": "cut", "targets": ["Plate"], "name": "Notch"}),
+        )["feature"]
+            .as_u64()
+            .unwrap();
+        run(
+            "joint.create",
+            json!({"type": "slider", "name": "Rail", "flip": true, "a": {"occurrence": "Base", "point": [0, 0, 0], "z": [1, 0, 0]}, "b": {"occurrence": "Slide", "point": [0, 0, 0], "z": [1, 0, 0]}}),
+        );
+        h.frames(2);
+        let plate = |h: &Harness| {
+            let world = crate::open_meshing::session_world(&h.app.session);
+            let b = world.bodies.iter().find(|b| b.definition_name() == "Plate").unwrap();
+            solidcraft_engine::doc::naming::face_names(b);
+            (b.name.clone(), b.body.clone())
+        };
+        let (name, body) = plate(&h);
+        assert_ne!(h.app.session.doc.feature(cut).unwrap().component, h.app.session.doc.feature(block).unwrap().component);
+
+        // The notch's inner edge, and a corner it did not touch.
+        let topology = body.topology();
+        let between = |a: Vec3, b: Vec3| {
+            let at =
+                |v: u32, p: Vec3| body.vertex_point(v as usize).is_some_and(|q| (q.x - p.x).abs() + (q.y - p.y).abs() + (q.z - p.z).abs() < 1e-6);
+            (0..topology.edge_count())
+                .find(|e| {
+                    let Some([s, t]) = topology.edge_vertices(*e) else { return false };
+                    (at(s, a) && at(t, b)) || (at(s, b) && at(t, a))
+                })
+                .unwrap()
+        };
+        let inner = between(Vec3::new(15.0, 15.0, 0.0), Vec3::new(15.0, 15.0, 10.0));
+        let corner = between(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 10.0));
+        for (index, want) in [(inner, cut), (corner, block)] {
+            h.app.session.selection = vec![Sel::Edge { body: name.clone(), index, point: Vec3::ZERO }];
+            assert_eq!(super::picked_feature(&h.app), Some(want), "edge {index}");
+        }
+        let vertex = |point| vec![Sel::Vertex { body: name.clone(), point }];
+        let notch = Vec3::new(15.0, 15.0, 10.0);
+        h.app.session.selection = vertex(notch);
+        assert_eq!(super::picked_feature(&h.app), Some(cut));
+
+        // A study shows a step: the part is drawn elsewhere, what was picked is still its corner.
+        let run = |h: &mut Harness, command: &str, params: serde_json::Value| h.app.run(command, params).unwrap();
+        run(&mut h, "motion.study", json!({"name": "Push", "steps": 10, "keys": [{"joint": "Rail", "points": [[0, 0], [10, 8]]}]}));
+        run(&mut h, "motion.play", json!({"study": "Push", "step": 10, "preview": true}));
+        h.app.session.selection = vertex(notch);
+        let moved = crate::open_meshing::still_world(&h.app);
+        let moved = moved.body(&name).unwrap();
+        assert!(solidcraft_engine::doc::naming::faces_at_vertex(moved, notch).is_empty(), "the step moves the part");
+        solidcraft_engine::doc::naming::face_names(moved);
+        assert_eq!(super::picked_feature(&h.app), Some(cut), "the picked corner keeps its step");
+    }
+
+    /// With the origin's vertex picked first, the names of the face picked after it are still
+    /// worked out, so its creator lights (#39569).
+    #[test]
+    fn the_origin_picked_first_does_not_keep_the_next_face_from_its_names() {
+        use cad_values::Vec3;
+        use solidcraft_engine::Sel;
+        use solidcraft_engine::doc::naming::face_names_ready;
+        let mut h = Harness::new();
+        h.app.run("solid.box", json!({"length": 20, "width": 20, "height": 10, "body_name": "Plate"})).unwrap();
+        // An in-place Move leaves a body nobody has named yet.
+        h.app.run("solid.move", json!({"bodies": ["Plate"], "translate": [1, 0, 0]})).unwrap();
+        super::finish_naming();
+        let world = crate::open_meshing::still_world(&h.app);
+        let plate = world.body("Plate").unwrap();
+        assert!(face_names_ready(plate).is_none(), "nobody asked for the names yet");
+        h.app.viewport.hover = None;
+        h.app.session.selection =
+            vec![Sel::Vertex { body: String::new(), point: Vec3::ZERO }, Sel::Face { body: "Plate".into(), index: 0, point: Vec3::ZERO }];
+        assert!(super::name_followed(&h.app), "a thread works the names out");
+        super::finish_naming();
+        assert!(face_names_ready(plate).is_some());
     }
 
     /// Passing the pointer over a face, or picking it, must not work out the face names of a body

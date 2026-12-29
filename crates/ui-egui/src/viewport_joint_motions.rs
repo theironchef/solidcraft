@@ -96,6 +96,12 @@ pub(crate) fn world(app: &SolveApp) -> Option<Arc<ModelState>> {
     drawn(app).map(|l| l.world.clone())
 }
 
+/// The world the drag or the motion study under way began on, also while its frames are not drawn
+/// by moving the bodies: what was picked before it is where that world has it.
+pub(crate) fn began_world(app: &SolveApp) -> Option<Arc<ModelState>> {
+    began_on(app).map(|(_, world, _)| world.clone())
+}
+
 /// The move this frame draws body `i` of [`world`] by (world coordinates, after its placement):
 /// `None` for a body that stays, or when the frame is not drawn by moving the bodies.
 pub(crate) fn moved_by(app: &SolveApp, i: usize) -> Option<Mat> {
