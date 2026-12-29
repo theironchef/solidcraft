@@ -831,7 +831,9 @@ pub struct LinksParams {
     /// Only the design file this component, by id or name, is made in. A linked component gives
     /// its own link. A component that a linked design keeps inside it gives the file of the
     /// design it is linked to there, at any depth, or of the design that holds it when it is no
-    /// link there; `path` is then relative to this design, and `changed` is null. Any other
+    /// link there; `path` is then relative to this design, and `changed` is null. When a
+    /// design on the way there is on a network location that is not allowed, that design is
+    /// given, with `host`. Any other
     /// component gives no link. Default: every linked component.
     #[serde(default, deserialize_with = "component", skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ComponentRef")]

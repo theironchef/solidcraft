@@ -612,7 +612,10 @@ fn update_links_and_open_linked_design_ask_before_a_network_location() {
 #[test]
 fn a_part_of_a_linked_design_opens_from_its_own_file() {
     use crate::network_prompt::{Answer, answer};
-    let dir = scratch("nested-part");
+    // The harness takes its folder with it, also when the test fails.
+    let mut h = crate::scenario::Harness::new();
+    let dir = h.dir.join("nested-part");
+    std::fs::create_dir_all(&dir).unwrap();
     let (plate, unit, case) = (dir.join("plate.sc"), dir.join("unit.sc"), dir.join("case.sc"));
     let save_unit = |link: Option<&str>| {
         let mut s = solidcraft_engine_app::session();
@@ -627,7 +630,6 @@ fn a_part_of_a_linked_design_opens_from_its_own_file() {
     s.execute("solid.box", &json!({"length": 10, "width": 10, "height": 5})).unwrap();
     s.execute("file.save", &json!({"path": plate})).unwrap();
     save_unit(None);
-    let mut h = crate::scenario::Harness::new();
     h.app.home.open = false;
     h.app.run("component.insert_design", json!({"path": unit, "structure": true})).unwrap();
     h.app.run("file.save", json!({"path": case})).unwrap();
@@ -638,11 +640,27 @@ fn a_part_of_a_linked_design_opens_from_its_own_file() {
     let pick = |h: &mut crate::scenario::Harness| crate::context_menu::run_item(&mut h.app, &row, egui::Pos2::ZERO);
 
     // On another computer: it asks, and nothing is read until it is allowed.
-    save_unit(Some(r"\\evil.example\share\plate.sc"));
+    let (crafted_plate, crafted_unit) = (r"\\evil.example\share\plate.sc", r"\\other.example\share\unit.sc");
+    let asks = |h: &crate::scenario::Harness| h.app.network_prompt.as_ref().map(|p| p.hosts.clone());
+    save_unit(Some(crafted_plate));
     pick(&mut h);
-    assert_eq!(h.app.network_prompt.as_ref().map(|p| p.hosts.clone()), Some(vec!["evil.example".to_string()]));
+    assert_eq!(asks(&h), Some(vec!["evil.example".to_string()]));
     assert!(h.app.file_load.idle(), "nothing is opened while it asks");
     answer(&mut h.app, Answer::Cancel);
+    // The unit on the way is on another computer too: it asks for that one, then for the plate's.
+    // (The crafted names are plain files beside the designs here, so nothing leaves this computer.)
+    std::fs::copy(&unit, dir.join(crafted_unit)).unwrap();
+    std::fs::copy(&plate, dir.join(crafted_plate)).unwrap();
+    let keeper = h.app.session.doc.link_keeping_component(kept).unwrap();
+    h.app.session.doc_mut().links.get_mut(&keeper).unwrap().path = crafted_unit.into();
+    pick(&mut h);
+    assert_eq!(asks(&h), Some(vec!["other.example".to_string()]));
+    answer(&mut h.app, Answer::Once);
+    assert_eq!(asks(&h), Some(vec!["evil.example".to_string()]));
+    assert!(h.app.file_load.idle(), "nothing is opened while it asks");
+    answer(&mut h.app, Answer::Cancel);
+    assert!(h.app.network_prompt.is_none() && h.app.preferences.network_hosts.is_empty());
+    h.app.session.doc_mut().links.get_mut(&keeper).unwrap().path = "unit.sc".into();
     // Gone.
     save_unit(Some("gone.sc"));
     pick(&mut h);
@@ -658,7 +676,6 @@ fn a_part_of_a_linked_design_opens_from_its_own_file() {
     }
     h.frames(3);
     assert_eq!(h.app.session.path.as_deref().map(std::path::Path::new), Some(plate.as_path()), "{:?}", h.app.status);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A pending network question belongs to the design it was asked for: switching designs drops it,

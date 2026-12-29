@@ -286,13 +286,7 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
         // The file a component inside a linked design is made in, found through that design.
         "ui.openComponentDesign" => {
             let Some(component) = id_of(p, "component") else { return true };
-            match app.session.execute("component.links", &json!({ "component": component })) {
-                Ok(found) => match found["links"].get(0) {
-                    Some(link) => crate::network_prompt::open_linked(app, link),
-                    None => app.set_status("This component is no longer linked to a design", true),
-                },
-                Err(e) => app.set_status(e.to_string(), true),
-            }
+            crate::network_prompt::open_component(app, component, Vec::new());
         }
         "ui.moveOccurrence" => {
             if let Some(o) = id_of(p, "occurrence") {

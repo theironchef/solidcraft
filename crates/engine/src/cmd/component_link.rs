@@ -9369,8 +9369,9 @@ const MAX_NESTED_LINKS: usize = 64;
 
 /// The design file that `component`, which the link of `keeper` keeps for one of its design's own
 /// components, is made in: the file it is linked to in that design or in one further down, or
-/// else the design that holds it. The designs on the way are read for their links alone. A file
-/// on the way that may not or can't be read is an error; the last one is only looked for.
+/// else the design that holds it. The designs on the way are read for their links alone. One that
+/// can't be read is an error, and one on a network location not allowed is itself the answer and
+/// not looked for. The last file is only looked for.
 fn nested_link(s: &Session, component: u64, keeper: u64) -> Result<LinkInfo> {
     let kept_for = |components: &std::collections::BTreeMap<u64, u64>, here: u64| components.iter().find(|(_, c)| **c == here).map(|(id, _)| *id);
     let own = s.path.as_deref();
@@ -9393,6 +9394,10 @@ fn nested_link(s: &Session, component: u64, keeper: u64) -> Result<LinkInfo> {
                 "more than {MAX_NESTED_LINKS} linked designs, one inside the other: the last one read is {path}"
             )));
         }
+        // Not allowed: what is reported is this design, so that a caller who may ask can.
+        if link_refusal(from.as_deref(), &path).is_some() {
+            break;
+        }
         let file = resolve(from.as_deref(), &path);
         let shown = file.to_string_lossy().into_owned();
         if let (_, Some(why), _) = link_stat(&file, from.as_deref()) {
@@ -9400,7 +9405,7 @@ fn nested_link(s: &Session, component: u64, keeper: u64) -> Result<LinkInfo> {
         }
         let mut links =
             solidcraft_io::read_design_linked_components_file(&shown, from.as_deref()).map_err(|e| EngineError::Other(format!("{shown}: {e}")))?;
-        links.retain(|_, link| link.design && !link.path.is_empty());
+        links.retain(|_, link| link.design);
         if let Some(linked) = links.remove(&id) {
             (path, structure, configuration, there) = (linked.path, linked.components.is_some(), linked.configuration, None);
         } else if let Some((linked, inside)) =
@@ -9429,7 +9434,10 @@ fn nested_link(s: &Session, component: u64, keeper: u64) -> Result<LinkInfo> {
             file: shown,
             found: None,
             state: LinkState::NotAllowed,
-            reason: format!("on the network location \\\\{host}, which is not allowed"),
+            reason: format!(
+                "{}on the network location \\\\{host}, which is not allowed",
+                if there.is_some() { "the design that holds this component is " } else { "" }
+            ),
             host,
         },
         Some(solidcraft_io::vfs::Remote::Device) => LinkInfo::Device {

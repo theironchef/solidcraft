@@ -473,6 +473,15 @@ fn the_design_file_of_a_part_inside_linked_assemblies_is_found_through_them() {
     assert_eq!(run(&mut s, "component.links", json!({"component": "own"}))["links"], json!([]));
     assert_eq!(run(&mut s, "component.links", json!({}))["links"].as_array().unwrap().len(), 2, "the list is this design's own links");
 
+    // A design on the way on a network location not allowed is given itself, and not looked for.
+    let keeper = component(&s, "machine");
+    let machine_path = std::mem::replace(&mut s.doc_mut().links.get_mut(&keeper).unwrap().path, r"\\evil.example\share\machine.sc".into());
+    let blocked = run(&mut s, "component.links", json!({"component": "pin"}));
+    let blocked = &blocked["links"][0];
+    assert!(blocked["found"].is_null() && blocked["host"] == "evil.example", "{blocked}");
+    assert!(blocked["reason"].as_str().is_some_and(|r| r.contains("design that holds this component")), "{blocked}");
+    s.doc_mut().links.get_mut(&keeper).unwrap().path = machine_path;
+
     // The plate's file is gone: said so. A design on the way is gone: it is named.
     std::fs::remove_file(inner.join("plate.sc")).unwrap();
     let plate = run(&mut s, "component.links", json!({"component": "plate"}));
@@ -480,6 +489,16 @@ fn the_design_file_of_a_part_inside_linked_assemblies_is_found_through_them() {
     std::fs::remove_file(&unit).unwrap();
     let why = s.execute("component.links", &json!({"component": "pin"})).unwrap_err().to_string();
     assert!(why.contains("unit.sc") && why.contains("not found"), "{why}");
+
+    // A design inserted from the session has no file, also inside a saved one: said so.
+    let mut held = Session::default();
+    let part = open(&inner.join("pin.sc")).doc.to_json();
+    run(&mut held, "component.insert_design", json!({"document": part, "name": "fileless"}));
+    run(&mut held, "file.save", json!({"path": dir.join("held.sc")}));
+    let mut outer = Session::default();
+    run(&mut outer, "component.insert_design", json!({"path": dir.join("held.sc"), "structure": true}));
+    let why = outer.execute("component.links", &json!({"component": "fileless"})).unwrap_err().to_string();
+    assert!(why.contains("has no file"), "{why}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

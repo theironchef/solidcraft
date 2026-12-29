@@ -21,6 +21,9 @@ pub enum Then {
     UpdateLinks(Option<Vec<u64>>),
     /// Open Linked Design: open this file.
     OpenLinked(String),
+    /// Open This Component's Design: find the file this component is made in, now also through the
+    /// designs on the servers allowed so far, and open it.
+    OpenComponent { component: u64, allowed: Vec<String> },
     /// Change Configuration: read the current source of this placement.
     ChangeConfiguration { path: String, component: u64, occurrence: u64, tab: u64, document: std::sync::Arc<solidcraft_engine::doc::Document> },
     /// Reload from file: read this point cloud's file again (`pointcloud.reload`, off the window
@@ -107,6 +110,26 @@ pub(crate) fn open_linked(app: &mut SolveApp, link: &Value) {
     app.open_path_async(file);
 }
 
+/// Open This Component's Design: the file `component` is made in, found through the designs that
+/// link one another. Each of them may be on a server not allowed yet, so it asks for one after the
+/// other; `allowed` are the servers allowed for this action alone.
+pub(crate) fn open_component(app: &mut SolveApp, component: u64, mut allowed: Vec<String>) {
+    let asked = serde_json::json!({ "component": component });
+    let found = match solidcraft_engine::io::vfs::allowing_hosts(&allowed, || app.session.execute("component.links", &asked)) {
+        Ok(found) => found,
+        Err(e) => return app.set_status(e.to_string(), true),
+    };
+    match found["links"].get(0) {
+        Some(link) if link["found"].is_null() && link["host"].is_string() => {
+            let hosts: Vec<String> = link["host"].as_str().map(str::to_string).into_iter().collect();
+            allowed.retain(|host| !hosts.contains(host));
+            app.network_prompt = Some(NetworkPrompt { hosts, then: Then::OpenComponent { component, allowed }, design: app.session.uid });
+        }
+        Some(link) => open_linked(app, link),
+        None => app.set_status("This component is no longer linked to a design", true),
+    }
+}
+
 /// Reload from file on the Edit Point Cloud card: ask first when the cloud's file (`source`) is on
 /// a server not allowed yet. A path that is refused for good says so through the command's error.
 pub(crate) fn reload_cloud(app: &mut SolveApp, cloud: solidcraft_engine::doc::ids::ObjectId, source: &str) {
@@ -141,6 +164,10 @@ fn run(app: &mut SolveApp, hosts: Vec<String>, then: Then) {
         }
         // Opening a file reads only it, as File › Open does; the design it opens is checked anew.
         Then::OpenLinked(file) => app.open_path_async(&file),
+        Then::OpenComponent { component, mut allowed } => {
+            allowed.extend(hosts);
+            open_component(app, component, allowed);
+        }
         Then::ChangeConfiguration { path, component, occurrence, tab, document } => {
             if tab != app.docs.current_tab() || !std::sync::Arc::ptr_eq(&document, &app.session.doc) {
                 app.set_status(app.tr("insert_design.configuration_target_changed").to_string(), true);
