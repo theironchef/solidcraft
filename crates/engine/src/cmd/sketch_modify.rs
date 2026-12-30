@@ -7315,7 +7315,8 @@ fn copy_onto(
 
 /// The curve that already is the mirror image of curve `c` through `f` (`c` itself, such as a circle
 /// on the mirror line, before another one), with the points of `c` beside the points that lie on
-/// their images. `None` when it is still to be drawn. A spline with its own knots counts as new.
+/// their images. `None` when it is still to be drawn. A spline with its own knots counts as new, and a
+/// construction curve is no image of a drawn one, nor the other way round.
 fn drawn_image(sk: &Sketch, c: usize, f: &dyn Fn(Vec2) -> Vec2) -> Option<(usize, Vec<(usize, usize)>)> {
     const NEAR: f64 = TOL * 10.0;
     let at = |q: &usize| sk.point(*q).unwrap_or_default();
@@ -7330,7 +7331,7 @@ fn drawn_image(sk: &Sketch, c: usize, f: &dyn Fn(Vec2) -> Vec2) -> Option<(usize
     };
     let source = sk.curves.get(c).filter(|curve| curve.spline_guide_owner().is_none())?;
     std::iter::once(c).chain((0..sk.curves.len()).filter(|other| *other != c)).find_map(|index| {
-        let other = sk.curves.get(index)?;
+        let other = sk.curves.get(index).filter(|other| other.construction == source.construction)?;
         let pairs = match (&source.kind, &other.kind) {
             (CurveKind::Line { a, b }, CurveKind::Line { a: p, b: q }) if source.infinite == other.infinite => {
                 run(&[*a, *b], &[*p, *q], false, &|_| true)?

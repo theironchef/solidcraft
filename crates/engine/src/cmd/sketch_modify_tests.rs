@@ -9755,6 +9755,25 @@ fn a_joined_mirror_ties_a_rectangle_across_the_line_without_redundancy() {
     assert_eq!(sketch(&s).points.len(), points + 2, "one new corner on either side");
 }
 
+/// #15341: a construction line where the image falls is not that image, so the outline closes on
+/// both sides; a construction line's own image is one.
+#[test]
+fn a_joined_mirror_draws_over_a_construction_line() {
+    for (construction, copies) in [(false, 1), (true, 0)] {
+        let mut s = new_sketch();
+        run(&mut s, "sketch.line", json!({"points": [[0, -20], [0, 40]], "ids": ["ax"], "construction": true}));
+        run(&mut s, "sketch.line", json!({"points": [[-20, 0], [-20, 10]], "ids": ["guide"], "construction": true}));
+        run(&mut s, "sketch.line", json!({"points": [[20, 0], [20, 10]], "ids": ["side"], "construction": construction}));
+        for copies in [copies, 0] {
+            let out = run(&mut s, "sketch.mirror", json!({"entities": ["side"], "line": "ax", "join": true}));
+            let made = out["curves"].as_array().unwrap();
+            assert_eq!(made.len(), copies, "construction {construction}: {out}");
+            let sk = sketch(&s);
+            assert!(made.iter().all(|id| !sk.curves[sk.curve_index(id.as_str().unwrap()).unwrap()].construction), "{out}");
+        }
+    }
+}
+
 /// #15341: a point tied to its copy keeps it when it is put on the mirror line later.
 #[test]
 fn a_joined_mirror_keeps_the_copy_of_a_point_moved_onto_the_line() {
