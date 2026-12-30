@@ -159,7 +159,7 @@ tree are also in the Browser panel's **⋯** menu and can be rebound in **Prefer
 Shortcuts**. Browser search (`Ctrl+F`) matches group names too.
 
 Components start closed, so a large assembly opens as a
-short list; open one with its fold arrow, or use **Find in Browser** on a body to open the rows
+short list; open one with its fold arrow, or use **Find in › Find in Browser** on a body to open the rows
 down to it (**Preferences › Interface › Components start open** opens every component from the
 start, as before). **Preferences › Layout › Browser rows start closed** (off by default) starts
 folders closed too, and components whatever **Components start open** says: they open with
@@ -209,7 +209,7 @@ in between, cycles through visible candidates at that point.
 
 ### Select Linked
 
-Right-click a selected face or edge and point at **Select Linked**. **Everything Connected** adds
+Right-click a selected face or edge and point at **Select › Select Linked**. **Everything Connected** adds
 every face that can be reached over shared edges, or every edge that can be reached over corners,
 in the same body. **Up to 30°** and the other angles stop where faces, or edges, turn by more than
 that: 2° follows only what runs on smoothly, for example a rounded boss up to its foot. Scripts
