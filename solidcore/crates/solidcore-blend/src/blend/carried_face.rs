@@ -286,6 +286,13 @@ pub fn gained_all(before: f64, after: f64, added: f64) -> bool {
     added > 0.0 && (after - before - added).abs() <= added * PAST_BARE_FACES
 }
 
+/// Whether the other face of a carried face, of the normal `other` ([`CarriedFace::other`]), is a
+/// plane square to it ([`SQUARE`]).
+#[must_use]
+pub fn stands_square(other: Option<[f64; 2]>) -> bool {
+    other.is_some_and(|[_, up]| up.abs() <= SQUARE)
+}
+
 /// The space behind the other face of a carried-on edge ([`behind_other`]): `outline` in the
 /// frame (`x`, `y`) from the edge's start, extruded along the edge from `along[0]` to `along[1]`.
 #[derive(Clone, Debug, PartialEq)]
@@ -883,6 +890,10 @@ pub struct Raised {
     /// Whether it ends so far before it that a round kept over the face alone would end in a ledge
     /// higher than [`LEDGE`] of its radius.
     pub ledge: bool,
+    /// Whether it holds the round without such a ledge right up to the edge's two ends, but for an
+    /// eighth of the contact distance ([`HOLDS_FROM`]) however long the edge is. `false` for a face in
+    /// more than one piece, which isn't asked.
+    pub holds_to_ends: bool,
 }
 
 /// The mouth of a hole in a carried face ([`raised`]).
@@ -1023,11 +1034,17 @@ fn level_within() -> f64 {
 /// edge's line somewhere between the slab's two ends ([`Raised::short`]), but for the last
 /// [`AT_THE_ENDS`] of the way to each: that line crosses the outline there, or lies outside it.
 fn ends_short(c: &CarriedFace, outline: &Loop2, reach: f64) -> bool {
+    ends_short_by(c, outline, reach, c.length * AT_THE_ENDS)
+}
+
+/// [`ends_short`], but for the last `but` of the way to each end, a length.
+fn ends_short_by(c: &CarriedFace, outline: &Loop2, reach: f64, but: f64) -> bool {
     let across = -c.other_side * reach * (1.0 - ENDS_ON_IT);
     let [start, end] = c.ends;
     let (from, to) = (start * across, c.length + end * across);
     let at = |part: f64| from + (to - from) * part;
-    let (first, last) = (at(AT_THE_ENDS), at(1.0 - AT_THE_ENDS));
+    let but = but / c.length;
+    let (first, last) = (at(but), at(1.0 - but));
     let crosses = outline.segs.iter().any(|seg| {
         let (a, b) = (seg.point_at(0.0), seg.point_at(1.0));
         let x = a.x + (b.x - a.x) * ((across - a.y) / (b.y - a.y));
@@ -1039,6 +1056,11 @@ fn ends_short(c: &CarriedFace, outline: &Loop2, reach: f64) -> bool {
 /// How near the slab's ends, as a share of its length, [`ends_short`] does not look: the face itself
 /// ends there, on a side that need not run straight.
 const AT_THE_ENDS: f64 = 1.0 / 64.0;
+
+/// How near the slab's ends, as a share of the blend's contact distance, [`Raised::holds_to_ends`]
+/// does not look. An outline that turns away at the edge's end on an arc of radius `R` crosses a
+/// contact line `d` from the edge within `d * d / R` of the end: within this for `R >= 8 d`.
+const HOLDS_FROM: f64 = 1.0 / 8.0;
 
 /// The distances to a straight boundary where it meets the slab's two end planes. Both
 /// intersections must be on the boundary segment. In the slab frame those planes are
@@ -1192,6 +1214,7 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
                 let [contact, level] = c.contact;
                 out.short = ends_short(c, &outline, contact);
                 out.ledge = level > 0.0 && ends_short(c, &outline, level);
+                out.holds_to_ends = !ends_short_by(c, &outline, level, level * HOLDS_FROM);
             }
             if i == 0 || rim.is_empty() || rim.iter().any(|&(e, _)| e == picked) {
                 continue;
@@ -1299,6 +1322,7 @@ pub fn raised(k: &Kernel, b: &mut Brep, c: &CarriedFace, picked: EdgeId) -> Resu
             short: out.short,
             crosses_smooth_boundary: out.crosses_smooth_boundary,
             ledge: out.ledge,
+            holds_to_ends: out.holds_to_ends,
             ..Raised::default()
         });
     }
@@ -2459,6 +2483,69 @@ mod tests {
         for (reach, plain, cut) in [(3.0, false, false), (5.0, false, true), (7.0, true, true)] {
             assert_eq!(ends_short(&c, &polygon(&whole), reach), plain, "{reach}");
             assert_eq!(ends_short(&c, &polygon(&notched), reach), cut, "{reach}");
+        }
+    }
+
+    /// A carried face along an edge of `length` on the x axis, the face on the side `y > 0`.
+    fn strip_beside(length: f64) -> CarriedFace {
+        CarriedFace {
+            face: FaceId::from_index(0),
+            origin: Point3::new(0.0, 0.0, 0.0),
+            along: Vec3::new(1.0, 0.0, 0.0),
+            across: Vec3::new(0.0, 1.0, 0.0),
+            outline: [[0.0; 2]; 4],
+            length,
+            ends: [0.0; 2],
+            depth: [-500.0, 0.0],
+            reach: 500.0,
+            contact: [5.0; 2],
+            other_side: -1.0,
+            other: None,
+            other_turns: None,
+            fills_past: false,
+            on_planes: false,
+            turn: None,
+        }
+    }
+
+    /// A face 640 long and 6 wide whose rim falls back to 4 from the edge between 4 and 5 before
+    /// the edge's end: a contact line 5 from the edge leaves the face there, however long the edge
+    /// is. One an arc of radius 48 cuts away at the end (over 0.65 of the edge at the most) holds that
+    /// contact but for the arc: `48 - sqrt(48^2 - 5^2) = 0.26` of it, less than an eighth of 5.
+    #[test]
+    fn a_notch_near_the_end_of_a_long_edge_is_seen() {
+        let c = strip_beside(640.0);
+        let notched = [
+            (0.0, 0.0),
+            (640.0, 0.0),
+            (640.0, 6.0),
+            (636.0, 6.0),
+            (636.0, 4.0),
+            (635.0, 4.0),
+            (635.0, 6.0),
+            (0.0, 6.0),
+        ];
+        let away = |v: f64| 640.0 - (48.0 - (48.0 * 48.0 - v * v).sqrt());
+        let rounded = [
+            (0.0, 0.0),
+            (640.0, 0.0),
+            (away(2.0), 2.0),
+            (away(4.0), 4.0),
+            (away(6.0), 6.0),
+            (0.0, 6.0),
+        ];
+        let short = |c: &CarriedFace, pts: &[(f64, f64)], reach: f64| {
+            ends_short_by(c, &polygon(pts), reach, reach * HOLDS_FROM)
+        };
+        assert!(short(&c, &notched, 5.0) && !short(&c, &notched, 3.0));
+        assert!(!short(&c, &rounded, 5.0) && short(&c, &rounded, 7.0));
+        for (other, square) in [
+            (Some([1.0, 0.0]), true),
+            (Some([0.75f64.sqrt(), -0.5]), false),
+            (Some([0.75f64.sqrt(), 0.5]), false),
+            (None, false),
+        ] {
+            assert_eq!(stands_square(other), square, "{other:?}");
         }
     }
 

@@ -13177,6 +13177,8 @@ pub struct Raised {
     pub crosses_smooth_boundary: bool,
     /// Whether a round kept over the face alone would end in a ledge there.
     pub ledge: bool,
+    /// Whether the face holds the round without such a ledge right up to the edge's ends.
+    pub holds_to_ends: bool,
 }
 
 /// `c` as the kernel's own, its face `face`: without the other face, which nothing read off the face
@@ -13345,6 +13347,7 @@ pub fn raised_ordered(
                 short: raised.short,
                 crosses_smooth_boundary: raised.crosses_smooth_boundary,
                 ledge: raised.ledge,
+                holds_to_ends: raised.holds_to_ends,
             })
             .ok_or(Error::Exception))
     })?

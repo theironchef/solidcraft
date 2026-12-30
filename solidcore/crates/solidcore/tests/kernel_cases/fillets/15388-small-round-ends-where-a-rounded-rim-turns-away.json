@@ -1,0 +1,734 @@
+{
+  "area": "fillets",
+  "bodies": {
+    "b21": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b42": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b45": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b57": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b60": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b66": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b67": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b70": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b76": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b79": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b80": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b84": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b87": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b88": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b92": {
+      "keeping_splines": false,
+      "trusted": true
+    },
+    "b95": {
+      "keeping_splines": false,
+      "trusted": true
+    }
+  },
+  "calls": [
+    {
+      "inputs": [
+        "b21"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b23"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "code": {
+        "call": "blend",
+        "kind": 0,
+        "operation": "NotSolidBecause"
+      },
+      "continued": true,
+      "error": "SMLib's result is not a closed solid",
+      "inputs": [
+        "b23"
+      ],
+      "op": "blend_dropping",
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [],
+              "index": 29
+            }
+          ]
+        },
+        "kind": "round",
+        "sizes": [
+          0.1
+        ],
+        "turn": "mitre_first"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b40"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          1.0,
+          0.0,
+          -0.0
+        ],
+        "distance": 286.4498597119545,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                286.4498597119545,
+                25.0
+              ],
+              "start": [
+                -281.4498597119545,
+                286.4498597119545,
+                -23.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                -286.4498597119545,
+                25.0
+              ],
+              "start": [
+                -281.4498597119545,
+                286.4498597119545,
+                25.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ],
+              "start": [
+                -281.4498597119545,
+                -286.4498597119545,
+                25.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                286.4498597119545,
+                -23.0
+              ],
+              "start": [
+                -281.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b21",
+        "b42"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b43"
+      ],
+      "params": {
+        "op": "union"
+      }
+    },
+    {
+      "inputs": [
+        "b45"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b46"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "code": {
+        "call": "blend",
+        "kind": 0,
+        "operation": "NotSolidBecause"
+      },
+      "continued": true,
+      "error": "SMLib's result is not a closed solid",
+      "inputs": [
+        "b46"
+      ],
+      "op": "blend_dropping",
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [],
+              "index": 19
+            }
+          ]
+        },
+        "kind": "round",
+        "sizes": [
+          0.1
+        ],
+        "turn": "mitre_first"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b55"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          1.0,
+          -0.0
+        ],
+        "distance": 286.4498597119545,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                -286.4498597119545,
+                25.0
+              ],
+              "start": [
+                -281.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                291.4498597119545,
+                -286.4498597119545,
+                25.0
+              ],
+              "start": [
+                -281.4498597119545,
+                -286.4498597119545,
+                25.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                291.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ],
+              "start": [
+                291.4498597119545,
+                -286.4498597119545,
+                25.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ],
+              "start": [
+                291.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b21",
+        "b57"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b58"
+      ],
+      "params": {
+        "op": "union"
+      }
+    },
+    {
+      "inputs": [
+        "b60"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b61"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "code": {
+        "call": "blend",
+        "kind": 126,
+        "operation": "blend::fillet_geom::trim_original_surfaces"
+      },
+      "continued": true,
+      "error": "the blend failed (status 1001): trim_leaks: the faces the rails enclose reach past the rails (the trim loop does not separate): the faces a fillet's rails enclose on the body reach past its rails (the trim leaks)",
+      "inputs": [
+        "b61"
+      ],
+      "op": "blend_dropping",
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [],
+              "index": 14
+            }
+          ]
+        },
+        "kind": "round",
+        "sizes": [
+          0.1
+        ],
+        "turn": "mitre_first"
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b62"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          1.0,
+          0.0,
+          -0.0
+        ],
+        "distance": 286.4498597119545,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                286.4498597119545,
+                25.0
+              ],
+              "start": [
+                -281.4498597119545,
+                286.4498597119545,
+                -23.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                -286.4498597119545,
+                25.0
+              ],
+              "start": [
+                -281.4498597119545,
+                286.4498597119545,
+                25.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ],
+              "start": [
+                -281.4498597119545,
+                -286.4498597119545,
+                25.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                286.4498597119545,
+                -23.0
+              ],
+              "start": [
+                -281.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [],
+      "op": "extrude",
+      "outputs": [
+        "b64"
+      ],
+      "params": {
+        "cap": true,
+        "corner": "curvature",
+        "direction": [
+          0.0,
+          1.0,
+          -0.0
+        ],
+        "distance": 286.4498597119545,
+        "draft": 0.0,
+        "profile": [
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                -286.4498597119545,
+                25.0
+              ],
+              "start": [
+                -281.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                291.4498597119545,
+                -286.4498597119545,
+                25.0
+              ],
+              "start": [
+                -281.4498597119545,
+                -286.4498597119545,
+                25.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                291.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ],
+              "start": [
+                291.4498597119545,
+                -286.4498597119545,
+                25.0
+              ]
+            }
+          },
+          {
+            "line": {
+              "end": [
+                -281.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ],
+              "start": [
+                291.4498597119545,
+                -286.4498597119545,
+                -23.0
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "inputs": [
+        "b66",
+        "b67"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b68"
+      ],
+      "params": {
+        "op": "union"
+      }
+    },
+    {
+      "inputs": [
+        "b70"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b71"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b71"
+      ],
+      "op": "blend_dropping",
+      "outputs": [
+        "b74"
+      ],
+      "params": {
+        "edges": {
+          "kind": "edge",
+          "picked": [
+            {
+              "at": [],
+              "index": 7
+            }
+          ]
+        },
+        "kind": "round",
+        "sizes": [
+          0.1
+        ],
+        "turn": "mitre_first"
+      }
+    },
+    {
+      "inputs": [
+        "b76",
+        "b70"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b77"
+      ],
+      "params": {
+        "op": "subtract"
+      }
+    },
+    {
+      "inputs": [
+        "b80"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b81"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b81"
+      ],
+      "op": "thicken",
+      "outputs": [
+        "b82"
+      ],
+      "params": {
+        "symmetric": true,
+        "thickness": 98.14344113919269
+      }
+    },
+    {
+      "inputs": [
+        "b79",
+        "b84"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b85"
+      ],
+      "params": {
+        "op": "intersect"
+      }
+    },
+    {
+      "inputs": [
+        "b88"
+      ],
+      "op": "tagged",
+      "outputs": [
+        "b89"
+      ],
+      "params": {
+        "operand": 0
+      }
+    },
+    {
+      "inputs": [
+        "b89"
+      ],
+      "op": "thicken",
+      "outputs": [
+        "b90"
+      ],
+      "params": {
+        "symmetric": true,
+        "thickness": 98.14344113919269
+      }
+    },
+    {
+      "inputs": [
+        "b87",
+        "b92"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b93"
+      ],
+      "params": {
+        "op": "intersect"
+      }
+    },
+    {
+      "inputs": [
+        "b21",
+        "b95"
+      ],
+      "op": "boolean_tagged",
+      "outputs": [
+        "b96"
+      ],
+      "params": {
+        "op": "union"
+      }
+    }
+  ],
+  "case": "15388-small-round-ends-where-a-rounded-rim-turns-away",
+  "expected": {
+    "body_count": 1,
+    "method": "q = 1 - pi/4. The plate 20 x 10 x 50 with two r5 corners: 10000 - 500 q. Its rim rounded r2 along 45 + 10 + 45 mm and round both corners: 4 q (100 + pi (5 - g)) less, g = 2 (10 - 3 pi)/(12 - 3 pi) the distance from the wall to the centroid of the square less its quarter circle (Pappus). The post 9 x 5 x 65 stands on the flat top: 2925. The foot round adds the square less the quarter circle along the edge: 48 q 0.1^2",
+    "source": "analytic",
+    "sources": [
+      "tangency-labs/solidcraft#15388"
+    ],
+    "tolerance": {
+      "abs_mm": 0.0001
+    },
+    "volume_mm3": 12719.682267094677,
+    "what": "a post on a plate whose rim is rounded, its front wall starting where the plate's flat top ends and its side wall where the rim starts to turn round the plate's corner; the 48 mm edge at the post's foot is rounded r0.1 (#15388)"
+  },
+  "expressible": true,
+  "operation_expressible": true,
+  "outcome": {
+    "ran": true,
+    "raw_counts": {
+      "edges": 51,
+      "faces": 22,
+      "vertices": 31
+    }
+  },
+  "records": "15388-small-round-ends-where-a-rounded-rim-turns-away.bodies.json.gz",
+  "result": [
+    {
+      "body": "post-at-a-rounded-corner",
+      "made": "b96"
+    }
+  ],
+  "rig": {
+    "error": null,
+    "known_failing": null,
+    "measured": {
+      "area_mm2": 4277.632525846027,
+      "body_count": 1,
+      "edges": 51,
+      "faces": 22,
+      "vertices": 31,
+      "volume_mm3": 12719.682266790447
+    },
+    "refused_with": null,
+    "status": "pass"
+  },
+  "sources": [
+    "tangency-labs/solidcraft#15388"
+  ],
+  "traced_ops": [
+    "tagged",
+    "blend_dropping",
+    "extrude",
+    "boolean_tagged",
+    "thicken"
+  ],
+  "ungraded": [],
+  "what": "a post on a plate whose rim is rounded, its front wall starting where the plate's flat top ends and its side wall where the rim starts to turn round the plate's corner; the 48 mm edge at the post's foot is rounded r0.1 (#15388)",
+  "why_not": []
+}

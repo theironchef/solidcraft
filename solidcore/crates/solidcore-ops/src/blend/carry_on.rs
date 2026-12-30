@@ -1063,10 +1063,11 @@ fn on_bare_faces<O: CarryOnOps>(
     blend: impl Fn(&O::Body) -> Result<O::Body, O::Error>,
 ) -> Option<Carried<O::Body>> {
     use solidcore::blend::carried_face;
-    let other = found.iter().find(|o| o.face != c.face && !o.fills_past)?;
-    if c.fills_past {
+    let square = |c: &CarriedFace| carried_face::stands_square(c.other);
+    if !square(c) {
         return None;
     }
+    let other = found.iter().find(|o| o.face != c.face && square(o))?;
     let slab = |c: &CarriedFace| {
         let plane = Plane {
             origin: v(c.origin),
@@ -1095,8 +1096,8 @@ fn on_bare_faces<O: CarryOnOps>(
     // what of `part` of the fill stands over one of the faces, where that is nearly all of the fill
     let over = |c: &CarriedFace, part: &O::Body| {
         let (sheet, raised) = ops.face_sheet(c).ok()?;
-        // (a face that ends short of the blend's contact all along leaves a ledge at its rim)
-        if raised.ledge || !(raised.feet.is_empty() && raised.lids.is_empty()) {
+        // (a face that ends short of the blend's contact somewhere leaves a ledge at its rim there)
+        if !(raised.holds_to_ends && raised.feet.is_empty() && raised.lids.is_empty()) {
             return None;
         }
         let prism = ops.thicken_both_sides(&sheet, room.thickness).ok()?;
