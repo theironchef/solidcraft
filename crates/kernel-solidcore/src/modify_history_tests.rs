@@ -1214,6 +1214,109 @@ fn a_flat_face_moves_past_the_parallel_one_along_its_whole_edge() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// #16276: a 40 x 24 x 10 block with its corner at (40, 24) rounded 4, and with `both` the one at
+/// (0, 24) as well, and a pocket whose back wall stands at y = 20, where the roundings start. A
+/// window 2.5 high under the pocket's end lets the wall out to the side, `foot` rounds its foot.
+/// The wall stands `out` farther back.
+fn block_with_a_wall_out_to_its_rounded_corner(both: bool, foot: bool, out: f64) -> Body {
+    let mut b = box_solid(Vec3::ZERO, Vec3::new(40.0, 24.0, 10.0)).unwrap();
+    for x in [40.0, 0.0].into_iter().take(1 + usize::from(both)) {
+        b = crate::fillet(&b, &[Vec3::new(x, 24.0, 5.0)], 4.0).unwrap();
+    }
+    // the outline in y and z, square to x
+    let along_x = Plane { origin: Vec3::ZERO, x: Vec3::Y, y: Vec3::Z };
+    let mut cut = |[front, top]: [f64; 2], from: f64, to: f64| {
+        let (back, floor) = (20.0 + out, 2.0);
+        let p = Vec2::new;
+        let mut outline = vec![
+            Seg2::Line { a: p(back, 3.0), b: p(back, top) },
+            Seg2::Line { a: p(back, top), b: p(front, top) },
+            Seg2::Line { a: p(front, top), b: p(front, floor) },
+        ];
+        if foot {
+            outline.push(Seg2::Line { a: p(front, floor), b: p(back - 1.0, floor) });
+            let quarter = std::f64::consts::FRAC_PI_2;
+            outline.push(Seg2::Arc { center: p(back - 1.0, 3.0), radius: 1.0, start: -quarter, sweep: quarter });
+        } else {
+            outline.push(Seg2::Line { a: p(front, floor), b: p(back, floor) });
+            outline.push(Seg2::Line { a: p(back, floor), b: p(back, 3.0) });
+        }
+        let region = Region2 { outer: Loop2 { segs: outline }, holes: Vec::new() };
+        let tool = extrude(&along_x, &[region], from, to).unwrap().remove(0);
+        b = boolean(&b, &tool, BoolOp::Cut).unwrap().unwrap();
+    };
+    cut([4.0, 12.0], 4.0, 36.0);
+    cut([17.5, 4.5], if both { -1.0 } else { 35.0 }, 41.0);
+    b
+}
+
+/// #16276: the end of the wall lies on the line where the corner's rounding starts, so that the
+/// wall ends on the side or on the rounding as it goes one way or the other. By Offset Face and by
+/// Move Face the body is the one built with the wall there, and the rounding keeps its name.
+#[test]
+fn a_wall_that_runs_out_where_a_corner_round_starts_moves_both_ways() {
+    let at = Vec3::new(20.0, 20.0, 7.0);
+    let on_the_round = Vec3::new(36.0 + 8f64.sqrt(), 20.0 + 8f64.sqrt(), 9.0);
+    let mut wrong = Vec::new();
+    for (both, foot) in [(false, false), (false, true), (true, false), (true, true)] {
+        let b = block_with_a_wall_out_to_its_rounded_corner(both, foot, 0.0);
+        let round = b.face_at_point(on_the_round).unwrap().unwrap();
+        for d in [-1.0, -0.1, 0.1, 1.0] {
+            let drawn = block_with_a_wall_out_to_its_rounded_corner(both, foot, -d);
+            let want = volume(&drawn);
+            let offset = crate::offset_faces(&b, &[at], d);
+            let moved = crate::transform_face(&b, at, Vec3::Y * -d, at, Vec3::Z, 0.0);
+            for (how, r) in [("offset", offset), ("move", moved)] {
+                let what = format!("{how} by {d}, both corners {both}, foot {foot}");
+                let r = match r {
+                    Ok(r) => r,
+                    Err(e) => {
+                        wrong.push(format!("{what}: {e}"));
+                        continue;
+                    }
+                };
+                if (volume(&r) - want).abs() > 1e-6 {
+                    wrong.push(format!("{what}: {}, not {want}", volume(&r)));
+                }
+                let h = r.history().unwrap();
+                h.check(&r, &[&b]).unwrap();
+                let now = r.face_at_point(on_the_round).unwrap().unwrap();
+                assert_eq!(h.faces[now].origins, [face(round)], "{what}");
+                let wall = r.face_at_point(at - Vec3::Y * d).unwrap().unwrap();
+                assert_eq!(h.faces[wall].origins, [face(b.face_at_point(at).unwrap().unwrap())], "{what}");
+                assert!(h.faces.iter().all(|f| !f.origins.is_empty()), "{what}: {:?}", h.faces);
+                assert_eq!((r.shell_count(), r.face_count()), (1, drawn.face_count()), "{what}");
+                // and on from there, where the wall ends on the rounding or stands clear of it
+                if d < 1.0 {
+                    let again = match crate::offset_faces(&r, &[at - Vec3::Y * d], d) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            wrong.push(format!("{what}, twice: {e}"));
+                            continue;
+                        }
+                    };
+                    let want = block_with_a_wall_out_to_its_rounded_corner(both, foot, -2.0 * d);
+                    assert!((volume(&again) - volume(&want)).abs() < 1e-6, "{what}, twice: {}", volume(&again));
+                    assert_eq!((again.shell_count(), again.face_count()), (1, want.face_count()), "{what}, twice");
+                }
+            }
+        }
+    }
+    // The pocket's front wall and its floor picked along with it, as the report has them, against
+    // these two moved where the wall is drawn at its new place.
+    let b = block_with_a_wall_out_to_its_rounded_corner(false, true, 0.0);
+    let others = [Vec3::new(20.0, 4.0, 7.0), Vec3::new(20.0, 10.0, 2.0)];
+    for d in [-0.1, 0.1] {
+        let drawn = block_with_a_wall_out_to_its_rounded_corner(false, true, -d);
+        let want = crate::offset_faces(&drawn, &others, d).unwrap();
+        let r = crate::offset_faces(&b, &[others[0], at, others[1]], d).unwrap();
+        assert!((volume(&r) - volume(&want)).abs() < 1e-6, "all by {d}: {}, not {}", volume(&r), volume(&want));
+        assert_eq!((r.shell_count(), r.face_count()), (1, want.face_count()), "all by {d}");
+        r.history().unwrap().check(&r, &[&b]).unwrap();
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// #41723: a part 40 long and 30 deep under a V-shaped top, its front y = 0 up to x = 20 and coming
 /// 4 forward from there on. The first front wall goes out past the whole of the second: the part is
 /// then 30 + d deep under the V's 1400 mm2, whether its bottom is drawn as one line or as two. In

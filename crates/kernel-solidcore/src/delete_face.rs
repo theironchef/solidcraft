@@ -2908,6 +2908,7 @@ fn heal(gap: Gap, rec: &Brep, del: &BTreeSet<usize>, rebound: &BTreeSet<usize>, 
             u.given = None;
         }
     }
+    let mut turned = false;
     // A stretched cone stays a cone, on its NURBS form over its new boundary. A circle new on it
     // carries its own form, for the planes beside it; every use on the cone brings its pcurve on
     // the cone's form, as its section edge has no closed form there.
@@ -2920,6 +2921,16 @@ fn heal(gap: Gap, rec: &Brep, del: &BTreeSet<usize>, rebound: &BTreeSet<usize>, 
                 .flatten()
                 .any(|u| asm.edges.get(u.edge as usize).is_some_and(|e| e.source.is_none() && matches!(e.curve, Curve::RationalSpline { .. })));
         if !cones.contains_key(fi) && !sectioned {
+            // Any other stretched cylinder goes on the form its surface gives, which may run the
+            // other way round than the form it had (the kernel's own, for a round Offset Face made).
+            if movers.contains_key(fi)
+                && let Some(old) = asm.faces.get(*fi).and_then(Option::as_ref).filter(|old| old.nurbs.is_some())
+                && let Ok(on) = solidcraft_kernel_services::brep::eval::SurfaceEval::new(&face.surface)
+                && let Some(out) = out_on(&asm, old, face, &on, size * 1e-6)
+            {
+                turned |= face.natural_out != out;
+                face.natural_out = out;
+            }
             continue;
         }
         let fi = *fi;
@@ -2966,23 +2977,8 @@ fn heal(gap: Gap, rec: &Brep, del: &BTreeSet<usize>, rebound: &BTreeSet<usize>, 
         }
         .ok_or_else(no_form)?;
         let on = solidcraft_kernel_services::brep::eval::SurfaceEval::new(&nurbs).map_err(|_| no_form())?;
-        // The cone's old form may run the other way round: which side of the new one is out, by
-        // the old face's outward normal at a point of its boundary.
-        let outward = {
-            let old = asm.faces.get(fi).and_then(Option::as_ref).ok_or_else(no_form)?;
-            let old_on =
-                solidcraft_kernel_services::brep::eval::SurfaceEval::new(old.nurbs.as_deref().unwrap_or(&old.surface)).map_err(|_| no_form())?;
-            let e = face.loops.iter().flatten().filter_map(|u| asm.edges.get(u.edge as usize)).find(|e| e.source.is_some()).ok_or_else(no_form)?;
-            let ev = solidcraft_kernel_services::brep::eval::CurveEval::new(e.nurbs.as_deref().unwrap_or(&e.curve)).map_err(|_| no_form())?;
-            let p = ev.point(0.5 * (e.interval[0] + e.interval[1])).ok_or_else(no_form)?;
-            let partials = |s: &solidcraft_kernel_services::brep::eval::SurfaceEval| {
-                let uv = s.project(p, None, size * 1e-6)?;
-                let (_, su, sv) = s.derivs(uv[0], uv[1])?;
-                Some((su, sv))
-            };
-            let ((su, sv), (tu, tv)) = (partials(&old_on).ok_or_else(no_form)?, partials(&on).ok_or_else(no_form)?);
-            cone::same_natural_side(su, sv, tu, tv) == old.natural_out
-        };
+        // The cone's old form may run the other way round.
+        let outward = asm.faces.get(fi).and_then(Option::as_ref).and_then(|old| out_on(&asm, old, face, &on, size * 1e-6)).ok_or_else(no_form)?;
         face.natural_out = outward;
         for u in face.loops.iter_mut().flatten() {
             let e = asm.edges.get(u.edge as usize).ok_or_else(|| fail("edge"))?;
@@ -3015,8 +3011,49 @@ fn heal(gap: Gap, rec: &Brep, del: &BTreeSet<usize>, rebound: &BTreeSet<usize>, 
         fail(OPEN_GAP)
     })?;
     let healed = crate::assemble::body_with_history(finished, &asm, body, history.into_iter().map(|(_, h)| h).collect())?;
+    // (only where the kernel's form of a cylinder ran the other way: no such heal closed before)
+    let healed = if turned { grown_faces_whole(body, healed)? } else { healed };
     let walls = neighbours.iter().all(|f| planes.contains_key(f)).then_some(&planes);
     Ok(confirm_planar_heal(body, rec, del, walls, healed))
+}
+
+/// `healed`, made from `body`, whose faces grew over a gap, with each face that it holds as two pieces
+/// joined into one again: a window that ends on the line where a round started parts the wall beside
+/// it from what grew there.
+pub(crate) fn grown_faces_whole(body: &Body, healed: Body) -> Result<Body> {
+    let Some(history) = healed.history() else { return Ok(healed) };
+    let of = |f: usize| history.faces.get(f).map(|f| f.origins.as_slice());
+    let within: Vec<usize> = (healed.record().edges.iter().enumerate())
+        .filter(|(_, e)| match crate::history::faces_of(e).as_slice() {
+            &[a, b] => a != b && of(a).is_some_and(|one| one.len() == 1 && Some(one) == of(b)),
+            _ => false,
+        })
+        .map(|(e, _)| e)
+        .collect();
+    if within.is_empty() {
+        return Ok(healed);
+    }
+    let Some((whole, h)) = crate::body::planar_regularize::merge_edges(&healed, &within)? else { return Ok(healed) };
+    let h = h.substituted(0, history).map_err(crate::history::history_failed)?;
+    whole.with_history_counts(h, &crate::record::counts(&[body]))
+}
+
+/// Whether the natural normal of `on`, a surface that `face` goes on instead of the one it had as
+/// `old`, points out of the body: by the outward normal of `old` at a point of an edge kept from it.
+/// `None` where no such point is found.
+fn out_on(asm: &Assembly, old: &AFace, face: &AFace, on: &solidcraft_kernel_services::brep::eval::SurfaceEval, near: f64) -> Option<bool> {
+    use solidcraft_kernel_services::brep::eval::{CurveEval, SurfaceEval};
+
+    let old_on = SurfaceEval::new(old.nurbs.as_deref().unwrap_or(&old.surface)).ok()?;
+    let e = face.loops.iter().flatten().filter_map(|u| asm.edges.get(u.edge as usize)).find(|e| e.source.is_some())?;
+    let p = CurveEval::new(e.nurbs.as_deref().unwrap_or(&e.curve)).ok()?.point(0.5 * (e.interval[0] + e.interval[1]))?;
+    let partials = |s: &SurfaceEval| {
+        let uv = s.project(p, None, near)?;
+        let (_, su, sv) = s.derivs(uv[0], uv[1])?;
+        Some((su, sv))
+    };
+    let ((su, sv), (tu, tv)) = (partials(&old_on)?, partials(on)?);
+    Some(cone::same_natural_side(su, sv, tu, tv) == old.natural_out)
 }
 
 /// Give each edge the heal made (a stretched edge, a closing edge) the tolerance of its end
@@ -7653,11 +7690,12 @@ mod tests {
 
     /// The same, with a window cut through the wall after the upright round, its side flush
     /// with the round's rail on that wall: the round's face borders the wall twice and the
-    /// window's side between, and deleting the round alone does not close. Knowing the body
-    /// before the window too, Delete Face undoes the window beside the round as well, deletes
-    /// the round, and cuts the same window again.
+    /// window's side between. With the step's round undone the round comes off beside the window,
+    /// and the wall it leaves is one face, whether the body before the window is known or not
+    /// (#16276: the wall's other round, stretched, came back facing inwards, and only with the
+    /// window undone and cut again did the round come off).
     #[test]
-    fn deleting_a_round_a_later_window_breaks_undoes_and_redoes_the_window() {
+    fn deleting_a_round_beside_a_later_window_leaves_the_window() {
         let block = box_solid(Vec3::new(-50.0, -30.0, -10.0), Vec3::new(0.0, 10.0, 30.0)).unwrap();
         let pocket = box_solid(Vec3::new(-36.5, -16.5, 0.0), Vec3::new(-23.5, -2.0, 40.0)).unwrap();
         let slot = box_solid(Vec3::new(-31.5, -18.5, 0.0), Vec3::new(-23.5, -16.4, 40.0)).unwrap();
@@ -7686,22 +7724,22 @@ mod tests {
                 _ => Some((7, windowed.clone())),
             })
             .collect();
-        // Not knowing the body before the window, the round does not come off.
+        // Without the body before the window, and with the window taken for a feature made before
+        // the upright round (the pocket), which is never undone.
         let round_only: Vec<Option<(usize, crate::Body)>> = before.iter().map(|b| b.clone().filter(|(at, _)| *at != 6)).collect();
-        assert!(crate::knowing_earlier_bodies(round_only, || delete_faces(&input, &[upright])).is_err());
-        // Taken for a feature made before the upright round (the pocket), the window is never
-        // undone: the selection's own feature comes after it.
         let as_older: Vec<Option<(usize, crate::Body)>> = before.iter().map(|b| b.clone().map(|(at, b)| (if at == 6 { 2 } else { at }, b))).collect();
-        assert!(crate::knowing_earlier_bodies(as_older, || delete_faces(&input, &[upright])).is_err());
-        let healed = crate::knowing_earlier_bodies(before, || delete_faces(&input, &[upright])).unwrap();
-        assert!(crate::validation::failing_check(&healed).unwrap().passed());
 
         let sharp = boolean(&r8, &window, BoolOp::Cut).unwrap().unwrap();
         let ends = [Vec3::new(-27.5, -16.5, 0.0), Vec3::new(-31.667, -16.5, 0.6538)];
         let expected = fillet(&sharp, &ends, 0.37).unwrap();
-        let (got, want) = (healed.volume_at(1e-8).unwrap(), expected.volume_at(1e-8).unwrap());
-        assert!((got - want).abs() < 1e-6, "volume {got} against {want}");
-        assert_eq!(healed.face_count(), expected.face_count());
+        let want = expected.volume_at(1e-8).unwrap();
+        for before in [before, round_only, as_older] {
+            let healed = crate::knowing_earlier_bodies(before, || delete_faces(&input, &[upright])).unwrap();
+            assert!(crate::validation::failing_check(&healed).unwrap().passed());
+            let got = healed.volume_at(1e-8).unwrap();
+            assert!((got - want).abs() < 1e-6, "volume {got} against {want}");
+            assert_eq!(healed.face_count(), expected.face_count());
+        }
     }
 
     /// A block's upright round (R3, convex) with a later notch cut into its corner, reaching into

@@ -650,3 +650,92 @@ fn a_round_that_a_hole_opens_moves_when_it_is_picked_with_its_sides() {
         same_volume(&format!("moved {d}"), &got, &drilled(grown, &[hole]));
     }
 }
+
+/// A pocket's outline square to x at `x`: `y` 4 or 17.5 to 20 and up from the floor at 2, its
+/// corner over the floor and the back wall rounded 1 about (19, 3). The wall stands `out` farther
+/// back, and the whole outline is `grown` all round.
+fn pocket_outline(x: f64, [front, top]: [f64; 2], out: f64, grown: f64) -> [Curve; 5] {
+    let p = |y: f64, z: f64| [x, y, z];
+    let (front, back, top, floor) = (front - grown, 20.0 + out + grown, top + grown, 2.0 - grown);
+    let line = |start, end| Curve::Line { start, end };
+    let [foot, wall] = [p(19.0 + out, floor), p(back, 3.0)];
+    [
+        line(p(front, floor), foot),
+        Curve::Arc {
+            center: p(19.0 + out, 3.0),
+            axis: [1.0, 0.0, 0.0],
+            reference: [0.0, 1.0, 0.0],
+            radius: 1.0 + grown,
+            start: 1.5 * PI,
+            end: 2.0 * PI,
+        },
+        line(wall, p(back, top)),
+        line(p(back, top), p(front, top)),
+        line(p(front, top), p(front, floor)),
+    ]
+}
+
+/// #16276: a pocket whose back wall has a rounded foot. The end of the pocket is chamfered, so
+/// that the foot ends at a cone there, and at the other end the foot runs out through a window in
+/// the block's side. The foot comes off with the cone longer and the side round the window cut
+/// back, and is put back at the wall's new place.
+#[test]
+fn a_wall_whose_rounded_foot_runs_out_through_a_window_moves() {
+    let straight = |sizes, out, from: f64, long| {
+        let outline = pocket_outline(from, sizes, out, 0.0);
+        extrude(
+            &outline,
+            [1.0, 0.0, 0.0],
+            long,
+            0.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap()
+    };
+    // the chamfer from `x` down to the pocket's end at 4, as wide there as the pocket less 0.5
+    let chamfer = |x: f64| {
+        let outline = pocket_outline(x, [4.0, 12.0], 0.0, x - 4.5);
+        extrude(
+            &outline,
+            [-1.0, 0.0, 0.0],
+            x - 4.0,
+            PI / 4.0,
+            DraftCorner::default(),
+            true,
+        )
+        .unwrap()
+    };
+    let block = |pocket: Body, out: f64| {
+        let b = make_box([0.0; 3], [40.0, 24.0, 10.0]).unwrap();
+        let b = joined(b, pocket, BooleanOp::Subtract);
+        joined(
+            b,
+            straight([17.5, 4.5], out, 35.0, 6.0),
+            BooleanOp::Subtract,
+        )
+    };
+    let pocket = || {
+        joined(
+            straight([4.0, 12.0], 0.0, 4.5, 31.5),
+            chamfer(4.5),
+            BooleanOp::Union,
+        )
+    };
+    // the same pocket from its definition: the straight one with its end in the chamfer's reach
+    let farther = |out: f64| {
+        let end = joined(
+            straight([4.0, 12.0], out, 3.0, 4.0),
+            chamfer(7.0),
+            BooleanOp::Intersect,
+        );
+        joined(straight([4.0, 12.0], out, 7.0, 29.0), end, BooleanOp::Union)
+    };
+    for d in [-0.5, -0.1, 0.1, 0.4] {
+        let got = moved(stored(&block(pocket(), 0.0)), [20.0, 20.0, 7.0], d)
+            .unwrap_or_else(|e| panic!("by {d}: {e}"));
+        let want = block(farther(-d), -d);
+        let (got, want) = (got.volume(1e-10).unwrap(), want.volume(1e-10).unwrap());
+        assert!((got - want).abs() < 1e-6, "by {d}: {got} against {want}");
+    }
+}

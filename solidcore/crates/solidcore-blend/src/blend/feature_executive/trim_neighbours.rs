@@ -65,7 +65,9 @@ pub(super) enum Shrinks {
 /// where that corner lies on `e_side`'s line past its end on the loop and the line runs on from
 /// there through `p1`'s material, as the end walls of a groove do when its floor is taken out
 /// and its sides meet below it. Every neighbour must also border the feature on its outer loop
-/// and have a supported planar or ruled conical surface.
+/// and have a supported planar or ruled conical surface, or be a plane with the feature on an
+/// inner loop: the round at the foot of a groove that runs out through a window in the body's
+/// side. The patches are still tried where [`remove`] fails beside such a window.
 pub(super) fn has_shrinking_neighbour(
     k: &mut Kernel,
     base: &mut Brep,
@@ -104,10 +106,14 @@ pub(super) fn has_shrinking_neighbour(
     }
 
     let mut planar: Vec<(FaceId, Vec3, f64)> = Vec::new();
+    let mut window = false;
     for &n in &neighbours {
         let outer = face_edges(base, n, true)?;
         if !the_loop.base_edges.iter().any(|e| outer.contains(e)) {
-            return Ok(Shrinks::No);
+            if face_plane(base, n)?.is_none() {
+                return Ok(Shrinks::No);
+            }
+            window = true;
         }
         let Some(surface) = base.face(n)?.surface.as_ref() else {
             return Ok(Shrinks::No);
@@ -182,7 +188,11 @@ pub(super) fn has_shrinking_neighbour(
                     continue;
                 }
                 if s > margin && (len - s) > margin {
-                    return Ok(Shrinks::InsideEdge);
+                    return Ok(if window {
+                        Shrinks::PastEnd
+                    } else {
+                        Shrinks::InsideEdge
+                    });
                 }
                 if past_end {
                     continue;
@@ -303,8 +313,9 @@ pub(super) fn ring_has_shrinking_neighbour(
 
 /// Remove `feature` from `base` (in its pre-partition state) by rebuilding the faces bordering its
 /// `ExtendSurface` loops from their extended surfaces and trimming both growing and shrinking
-/// neighbours together. A feature of one loop is bordered by the outer loops of its neighbours
-/// alone; beside a ring, of two loops, a neighbour may have it on an inner loop, which is filled.
+/// neighbours together. Beside a ring, of two loops, a neighbour may have the feature on an inner
+/// loop, which is filled. A plane with a feature of one loop on an inner loop, a window the feature
+/// runs out through, is only cut back: it takes part as it is, without an extension.
 ///
 /// When `pending` features follow in the same batch, every pending feature must lie wholly on
 /// untouched `keep_faces` (disjoint from `feature` and its rebuilt neighbours); its face and
@@ -355,9 +366,10 @@ pub(super) fn remove(
         return Ok(false);
     }
 
-    // Only apply when every neighbour meets the feature loop on its outer loop, or a ring on one
-    // inner loop: by the edge there.
+    // Only apply when every neighbour meets the feature loop on its outer loop, a ring on one
+    // inner loop (by the edge there), or, a plane, the feature in a window of its own.
     let mut filled: BTreeMap<FaceId, EdgeId> = BTreeMap::new();
+    let mut windowed: BTreeSet<FaceId> = BTreeSet::new();
     for &n in &neighbours {
         let outer = face_edges(base, n, true)?;
         if loop_edges.iter().any(|e| outer.contains(e)) {
@@ -365,9 +377,14 @@ pub(super) fn remove(
         }
         let all = face_edges(base, n, false)?;
         match loop_edges.iter().find(|e| all.contains(e)) {
-            Some(&inner) if ring => filled.insert(n, inner),
+            Some(&inner) if ring => {
+                filled.insert(n, inner);
+            }
+            Some(_) if face_plane(base, n)?.is_some() => {
+                windowed.insert(n);
+            }
             _ => return Ok(false),
-        };
+        }
     }
 
     let neighbour_set: BTreeSet<FaceId> = neighbours.iter().copied().collect();
@@ -436,12 +453,15 @@ pub(super) fn remove(
     let mut temp_patch = new_brep(k)?;
     crate::topology::brep::p2::set_tolerance(k, &mut temp_patch, tol, true, true)?;
     for &n in &neighbours {
-        if let Some(&inner) = filled.get(&n) {
-            // the face as it is, and what its surface has inside the ring's loop
-            match copy_filled_loop(k, base, n, inner, &mut temp_patch)? {
-                Ok(true) => {}
-                Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Ok(false) | Err(_) => return Ok(false),
+        let inner = filled.get(&n);
+        if inner.is_some() || windowed.contains(&n) {
+            // the face as it is, and beside a ring what its surface has inside the ring's loop
+            if let Some(&inner) = inner {
+                match copy_filled_loop(k, base, n, inner, &mut temp_patch)? {
+                    Ok(true) => {}
+                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                    Ok(false) | Err(_) => return Ok(false),
+                }
             }
             match copy_faces_carrying(k, base, &[n], &mut temp_patch, true) {
                 Ok((_, true)) => {}
@@ -453,7 +473,7 @@ pub(super) fn remove(
         let Some(surface) = base.face(n)?.surface.clone() else {
             return Ok(false);
         };
-        let Some((sides, split_original)) = extension_sides(k, &surface)? else {
+        let Some(sides) = extension_sides(k, &surface)? else {
             return Ok(false);
         };
         let new_surf = match surface.extended_sides(k, sides, Continuity::Tangent, ext) {
@@ -481,36 +501,29 @@ pub(super) fn remove(
             EntityRef::Face(new_face),
         )?;
 
-        if split_original {
-            let mut remove_brep = new_brep(k)?;
-            crate::topology::brep::p2::set_tolerance(k, &mut remove_brep, tol, true, true)?;
-            match copy_faces_carrying(k, base, &[n], &mut remove_brep, true) {
-                Ok((_, true)) => {}
-                Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Ok((_, false)) | Err(_) => return Ok(false),
-            }
-            let mut ext_ring = match manifold_xor(k, ext_face_brep, remove_brep) {
-                Ok(b) => b,
-                Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Err(_) => return Ok(false),
-            };
-            let ring_faces = bp1::faces(&ext_ring, None)?;
-            match copy_faces_carrying(k, &mut ext_ring, &ring_faces, &mut temp_patch, true) {
-                Ok((_, true)) => {}
-                Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Ok((_, false)) | Err(_) => return Ok(false),
-            }
-            match copy_faces_carrying(k, base, &[n], &mut temp_patch, true) {
-                Ok((_, true)) => {}
-                Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Ok((_, false)) | Err(_) => return Ok(false),
-            }
-        } else {
-            match copy_faces_carrying(k, &mut ext_face_brep, &[new_face], &mut temp_patch, true) {
-                Ok((_, true)) => {}
-                Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Ok((_, false)) | Err(_) => return Ok(false),
-            }
+        // cut along the face's own edges, so that what lies past them (a cone's tip) can go
+        let mut remove_brep = new_brep(k)?;
+        crate::topology::brep::p2::set_tolerance(k, &mut remove_brep, tol, true, true)?;
+        match copy_faces_carrying(k, base, &[n], &mut remove_brep, true) {
+            Ok((_, true)) => {}
+            Err(e) if e.is_unported_or_cancelled() => return Err(e),
+            Ok((_, false)) | Err(_) => return Ok(false),
+        }
+        let mut ext_ring = match manifold_xor(k, ext_face_brep, remove_brep) {
+            Ok(b) => b,
+            Err(e) if e.is_unported_or_cancelled() => return Err(e),
+            Err(_) => return Ok(false),
+        };
+        let ring_faces = bp1::faces(&ext_ring, None)?;
+        match copy_faces_carrying(k, &mut ext_ring, &ring_faces, &mut temp_patch, true) {
+            Ok((_, true)) => {}
+            Err(e) if e.is_unported_or_cancelled() => return Err(e),
+            Ok((_, false)) | Err(_) => return Ok(false),
+        }
+        match copy_faces_carrying(k, base, &[n], &mut temp_patch, true) {
+            Ok((_, true)) => {}
+            Err(e) if e.is_unported_or_cancelled() => return Err(e),
+            Ok((_, false)) | Err(_) => return Ok(false),
         }
     }
 
@@ -764,9 +777,9 @@ pub(super) fn remove(
     Ok(true)
 }
 
-fn extension_sides(k: &Kernel, surface: &Surface) -> Result<Option<(&'static [BoxSide], bool)>> {
+fn extension_sides(k: &Kernel, surface: &Surface) -> Result<Option<&'static [BoxSide]>> {
     if surface.is_kind_of(Plane::TYPE)? {
-        return Ok(Some((&BoxSide::ALL, true)));
+        return Ok(Some(&BoxSide::ALL));
     }
     let Some(support) = AnalyticSupport::of(surface) else {
         return Ok(None);
@@ -788,9 +801,9 @@ fn extension_sides(k: &Kernel, surface: &Surface) -> Result<Option<(&'static [Bo
         return Ok(None);
     }
     if bend_v > 0.0 && bend_u < bend_v * 1e-6 {
-        Ok(Some((&[BoxSide::UMin, BoxSide::UMax], false)))
+        Ok(Some(&[BoxSide::UMin, BoxSide::UMax]))
     } else if bend_u > 0.0 && bend_v < bend_u * 1e-6 {
-        Ok(Some((&[BoxSide::VMin, BoxSide::VMax], false)))
+        Ok(Some(&[BoxSide::VMin, BoxSide::VMax]))
     } else {
         Ok(None)
     }
