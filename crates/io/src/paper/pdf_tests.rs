@@ -1336,7 +1336,8 @@ fn text_is_real_text_in_an_embedded_font_that_extracts() {
     let sheet = Scene { fonts: table.fonts, ..Scene::new(p(210.0, 297.0), vec![Group { object: 1, kind: ObjectKind::Note, items }]) };
     let bytes = pdf(&sheet, &PdfOptions::default());
     let file = text(&bytes);
-    assert!(file.contains("/Subtype /Type3") && file.contains("/ToUnicode") && file.contains("/CharProcs"), "an embedded font with its map");
+    assert!(file.contains("/Subtype /CIDFontType2") && file.contains("/ToUnicode") && file.contains("/FontFile2"), "an embedded font with its map");
+    assert!(!file.contains("/Type3"), "the built-in font is lines and parabolas: {file}");
     assert_eq!(extract(&bytes).concat(), said, "the extractor returns the words");
     let page = content(&bytes);
     let ops = ops(&page);
@@ -1345,7 +1346,7 @@ fn text_is_real_text_in_an_embedded_font_that_extracts() {
     assert_eq!(places.len(), origins.len(), "a Tm for each glyph");
     assert!(places.iter().zip(&origins).all(|(a, b)| (a - b).abs() < 1e-5), "each glyph where the scene puts it");
     let old = pdf(&sheet, &PdfOptions { text: PdfText::Outlines, ..PdfOptions::default() });
-    assert!(!text(&old).contains("/Type3") && !text(&old).contains("ToUnicode"), "outlines carry no font");
+    assert!(!text(&old).contains("/Type3") && !text(&old).contains("/Type0") && !text(&old).contains("ToUnicode"), "outlines carry no font");
     assert!(ops_of(&old).iter().any(|op| op == "f") && !ops_of(&old).iter().any(|op| op == "Tj"));
 }
 
@@ -1353,8 +1354,9 @@ fn ops_of(bytes: &[u8]) -> Vec<String> {
     ops(&content(bytes)).into_iter().map(|(op, _)| op).collect()
 }
 
-/// A font holds 255 codes: 300 distinct glyphs are two fonts, and the extractor still reads all 300.
-/// A ligature, a base and its mark, and a right-to-left run read back in reading order.
+/// A TrueType font holds all 308 glyphs. A Type 3 one, for a face with a cubic, holds 255 codes, so
+/// they are two fonts, and the extractor still reads all 300 of the first run. A ligature, a base and
+/// its mark, and a right-to-left run read back in reading order.
 #[test]
 fn real_text_spans_fonts_ligatures_marks_and_right_to_left() {
     use solidcraft_geom::paper::text::Embed;
@@ -1369,11 +1371,96 @@ fn real_text_spans_fonts_ligatures_marks_and_right_to_left() {
         (&[402, 403, 404], "e\u{301}x", &[(0, 2, 0, 3), (2, 3, 3, 4)], false),
         (&[407, 406, 405], hebrew, &rtl, true),
     ];
-    let sheet = synthetic_sheet(synthetic_font(500, Embed::Subset), &runs);
-    let bytes = pdf(&sheet, &PdfOptions::default());
-    assert_eq!(text(&bytes).matches("/Subtype /Type3").count(), 2, "300 glyphs and the others' 8 take two fonts of 255");
-    let read = extract(&bytes);
-    assert_eq!(read, [words, "fi!".into(), "e\u{301}x".into(), hebrew.into()]);
+    let mut cubic = synthetic_font(500, Embed::Subset);
+    cubic.glyphs.get_mut(&407).unwrap().outline = vec![Loop2 {
+        segs: vec![
+            Seg2::Cubic { p0: p(0.0, 0.0), p1: p(200.0, 0.0), p2: p(500.0, 300.0), p3: p(500.0, 700.0) },
+            Seg2::Line { a: p(500.0, 700.0), b: p(0.0, 0.0) },
+        ],
+    }];
+    for (font, kind, fonts) in [(synthetic_font(500, Embed::Subset), "/Subtype /Type0", 1), (cubic, "/Subtype /Type3", 2)] {
+        let bytes = pdf(&synthetic_sheet(font, &runs), &PdfOptions::default());
+        assert_eq!(text(&bytes).matches(kind).count(), fonts, "{kind}");
+        assert_eq!(text(&bytes).matches("/ToUnicode").count(), fonts, "no other font than {kind}");
+        assert_eq!(extract(&bytes), [words.clone(), "fi!".into(), "e\u{301}x".into(), hebrew.into()], "{kind}");
+    }
+}
+
+/// The tables of a TrueType file by tag, after its checksums are checked.
+fn tables(file: &[u8]) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let sum = |bytes: &[u8]| {
+        bytes.chunks(4).fold(0u32, |total, w| {
+            let mut word = [0u8; 4];
+            word[..w.len()].copy_from_slice(w);
+            total.wrapping_add(u32::from_be_bytes(word))
+        })
+    };
+    assert_eq!(sum(file), 0xB1B0_AFBA, "the whole file's checksum");
+    let word = |at: usize| u32::from_be_bytes(file[at..at + 4].try_into().unwrap());
+    let count = usize::from(u16::from_be_bytes([file[4], file[5]]));
+    (0..count)
+        .map(|i| 12 + 16 * i)
+        .map(|at| {
+            let (from, length) = (word(at + 8) as usize, word(at + 12) as usize);
+            assert_eq!(from % 4, 0, "a table starts on 4 bytes");
+            let table = file[from..from + length].to_vec();
+            let tag = String::from_utf8(file[at..at + 4].to_vec()).unwrap();
+            if tag != "head" {
+                assert_eq!(sum(&table), word(at + 4), "{tag}");
+            }
+            (tag, table)
+        })
+        .collect()
+}
+
+/// #27417: a tool that reads a text's extent from its font sees the face's own: its name, ascent,
+/// descent, cap height, box and widths, in 1000 units to the em. The glyph in the file is the
+/// face's, point for point: in the face's own units when its points are whole numbers, and in finer
+/// ones when they are not, as a variable face's.
+#[test]
+fn an_embedded_truetype_font_has_the_faces_metrics_and_points() {
+    use solidcraft_geom::paper::text::Embed;
+    // A drop on a face of 2048 units to the em: a line up its left side and a parabola back.
+    for (shift, finer) in [(0.0, 1i16), (0.5, 8)] {
+        let mut font = synthetic_font(3, Embed::Subset);
+        font.units_per_em = 2048;
+        font.metrics.ascent = 1536;
+        font.metrics.descent = -512;
+        font.metrics.bbox = [-256, -512, 2048, 1536];
+        let drop = vec![
+            Seg2::Line { a: p(100.0, 0.0), b: p(100.0, 1000.0 + shift) },
+            Seg2::Conic { a: p(100.0, 1000.0 + shift), apex: p(900.0, 500.0), b: p(100.0, 0.0), w: 1.0 },
+        ];
+        font.glyphs.get_mut(&1).unwrap().advance = 1024;
+        font.glyphs.get_mut(&1).unwrap().outline = vec![Loop2 { segs: drop }];
+        let runs: [(&[u16], &str, &[(u32, u32, u32, u32)], bool); 1] = [(&[1, 2], "ab", &[(0, 1, 0, 1), (1, 2, 1, 2)], false)];
+        let bytes = pdf(&synthetic_sheet(font, &runs), &PdfOptions::default());
+        let file = text(&bytes);
+        for part in ["+Test-Regular", "/FontBBox [-125 -250 1000 750]", "/Ascent 750", "/Descent -250", "/Encoding /Identity-H", "[1 [500 292.97]]"] {
+            assert!(file.contains(part), "{part}: {file}");
+        }
+        let (_, descriptor) = objects(&bytes).into_iter().find(|(_, t)| t.contains("/FontFile2 ")).unwrap();
+        let mut data = Vec::new();
+        flate2::read::ZlibDecoder::new(&stream_of(&bytes, reference_after(&descriptor, "/FontFile2 "))[..]).read_to_end(&mut data).unwrap();
+        assert!(file.contains(&format!("/Length1 {}", data.len())), "its length");
+        let tables = tables(&data);
+        assert_eq!(tables.keys().map(String::as_str).collect::<Vec<_>>(), ["glyf", "head", "hhea", "hmtx", "loca", "maxp"]);
+        let shorts = |table: &str| -> Vec<i16> { tables[table].chunks(2).map(|b| i16::from_be_bytes([b[0], b[1]])).collect() };
+        assert_eq!(shorts("head")[9], 2048 * finer, "units to the em");
+        assert_eq!(shorts("hhea")[2..4], [1536 * finer, -512 * finer]);
+        // `.notdef`, then the two glyphs: advance and left side.
+        assert_eq!(shorts("hmtx"), [0, 0, 1024 * finer, 100 * finer, 600 * finer, 0]);
+        let top = 1000 * finer + (shift * f64::from(finer)) as i16;
+        // One contour, its box, its last point, no instructions; the points on, on and off the curve;
+        // then x and y, each from the point before.
+        let expected = [1, 100 * finer, 0, 900 * finer, top, 2, 0];
+        let glyph = &tables["glyf"];
+        let read = |at: usize| i16::from_be_bytes([glyph[at], glyph[at + 1]]);
+        assert_eq!((0..7).map(|i| read(2 * i)).collect::<Vec<_>>(), expected);
+        assert_eq!(glyph[14..17], [1, 1, 0]);
+        let steps: Vec<i16> = (0..6).map(|i| read(17 + 2 * i)).collect();
+        assert_eq!(steps, [100 * finer, 0, 800 * finer, 0, top, 500 * finer - top]);
+    }
 }
 
 /// A font a PDF may not carry keeps its outlines filled, and its text is beside them, invisible: the

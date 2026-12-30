@@ -18,9 +18,10 @@
 //!   pixel and shouldn't be used), round caps and round joins, dashed by `d`;
 //!   fills black, even-odd (`f*`). Black on no background, as SVG.
 //! - **Text** is real text by default ([`PdfText::Text`], `text.rs`): each run is set with `Tj` in an
-//!   embedded Type 3 font made of its glyph outlines, with a `ToUnicode` map, so it looks the same,
-//!   never reflows, and a viewer selects, searches and extracts it. With [`PdfText::Outlines`] it is
-//!   its glyph outlines, filled nonzero (`f`) as SVG fills them, and carries no text.
+//!   embedded font made of its glyph outlines (TrueType, or Type 3 for a face with cubics), with a
+//!   `ToUnicode` map, so it looks the same, never reflows, and a viewer selects, searches and
+//!   extracts it. With [`PdfText::Outlines`] it is its glyph outlines, filled nonzero (`f`) as SVG
+//!   fills them, and carries no text.
 //! - **Pictures** are image XObjects: their own pixel grid ([`Picture::grid`]) at the resolution the
 //!   caller gives, cropped to the pixels that show, RGB deflated with their alpha as a soft mask
 //!   (left out when every pixel is opaque), placed on the lines' grid so they register, an opacity
@@ -62,6 +63,7 @@ use super::{Lines, TEN_NANOMETRES, line_role, push_mm};
 use crate::{IoError, MAX_DRAWING_BYTES, Result};
 
 mod text;
+mod truetype;
 
 /// The control points of the cubic that is the parabola from `a` to `b` with control point `c`:
 /// two thirds of the way from each end to `c`. The one place this is worked out, for the lines and
@@ -278,7 +280,7 @@ pub fn paper_pdf_pages_with_metadata(
         }
         let groups = scene.groups().iter().zip(&on.groups).filter(|(group, _)| painted(group, draws_pictures)).map(|(_, on)| on);
         let source = pictures.and_then(|p| Some((*p.pages.get(index)?, *p.dpi.get(index)?)));
-        let mut page_fonts = PageFonts::new();
+        let mut page_fonts = PageFonts::default();
         let mut runs = BTreeMap::new();
         if options.text == PdfText::Text {
             let painted_groups = scene.groups().iter().filter(|group| painted(group, draws_pictures));
@@ -309,9 +311,9 @@ pub fn paper_pdf_pages_with_metadata(
                     properties.pair(Name(layer.tag.as_bytes()), layer.reference);
                 }
             }
-            if !page_fonts.is_empty() {
+            if !page_fonts.used.is_empty() {
                 let mut fonts = resources.fonts();
-                for at in page_fonts.keys() {
+                for at in &page_fonts.used {
                     if let Some((name, reference)) = book.font(*at) {
                         fonts.pair(Name(name.as_bytes()), reference);
                     }
