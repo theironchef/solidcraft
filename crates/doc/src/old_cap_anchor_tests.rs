@@ -179,8 +179,8 @@ fn a_cap_name_the_picked_face_would_not_have_had_is_not_guessed() {
     }
 }
 
-/// Block, 40 x 30 x 14, whose outline has its side x = 40 drawn twice (`l2`, and `l5` on it), as
-/// #23046 has. Its wall there is named after `l2`; Side projects that wall by the name after `l5`,
+/// Block, 40 x 30 x 14, whose outline has its side x = 40 drawn twice (`l2`, and `l5` on it but for
+/// the last digits a solver leaves), as #23046 has. Its wall there is named after `l2`; Side projects that wall by the name after `l5`,
 /// which the design was saved with, `height` high.
 fn wall_projected_by_the_name_of_its_other_line(l5: [[f64; 2]; 2], height: f64) -> crate::Model {
     use serde_json::json;
@@ -229,7 +229,7 @@ fn wall_projected_by_the_name_of_its_other_line(l5: [[f64; 2]; 2], height: f64) 
 /// one whose other line has gone elsewhere.
 #[test]
 fn a_projected_wall_is_found_by_either_of_two_lines_drawn_on_each_other() {
-    let on_it = [[40.0, 0.0], [40.0, 30.0]];
+    let on_it = [[40.0000001, 0.0], [40.0000001, 30.0]];
     let model = wall_projected_by_the_name_of_its_other_line(on_it, 14.0);
     let side = model.result(3).unwrap();
     assert_eq!(side.error, None);
