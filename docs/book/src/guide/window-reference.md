@@ -159,7 +159,7 @@ tree are also in the Browser panel's **⋯** menu and can be rebound in **Prefer
 Shortcuts**. Browser search (`Ctrl+F`) matches group names too.
 
 Components start closed, so a large assembly opens as a
-short list; open one with its fold arrow, or use **Find in Browser** on a body to open the rows
+short list; open one with its fold arrow, or use **Find in › Find in Browser** on a body to open the rows
 down to it (**Preferences › Interface › Components start open** opens every component from the
 start, as before). **Preferences › Layout › Browser rows start closed** (off by default) starts
 folders closed too, and components whatever **Components start open** says: they open with
@@ -188,8 +188,8 @@ midpoint; the pointer also snaps to where two curves cross.
 
 ### Select Every Nth Item
 
-Right-click three or more selected faces, edges or bodies, or use the command search, and choose **Select
-Every Nth Item** to keep every second one, every third and so on. **Every** is the step, **Start
+Right-click three or more selected faces, edges or bodies, and choose **Select › Select
+Every Nth Item**, or use the command search, to keep every second one, every third and so on. **Every** is the step, **Start
 at** the first one kept, and the view shows at once what stays selected. Faces or edges of a body
 that follow each other in a ring or a row, such as the sides of a knob or an edge loop, are counted
 along it from the one picked first (a row: from its end picked first), and **Other direction** turns
