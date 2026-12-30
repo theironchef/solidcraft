@@ -4387,6 +4387,37 @@ fn paste_new_computes_off_the_window_thread_and_then_selects_the_copies() {
     assert!(h.app.pastes.is_empty());
 }
 
+/// A save that starts while a paste computes writes the design with a value changed after the paste
+/// (#13480): the change goes past the paste, which is then computed for the design it leaves.
+#[test]
+fn a_value_changed_behind_a_paste_is_not_lost_to_a_save() {
+    let mut h = two_copied_parts();
+    let before = component_names(&h).len();
+    let rows = h.app.run("parameters.list", json!({})).unwrap();
+    let length = rows["parameters"].as_array().unwrap().iter().find(|r| r["value"] == 40.0).unwrap()["name"].as_str().unwrap().to_string();
+    let volume = |s: &mut solidcraft_engine::Session| s.execute("inspect.measure", &json!({})).unwrap()["total"]["volume_mm3"].as_f64().unwrap();
+    let drawn = volume(&mut h.app.session);
+    assert!(crate::edit_clipboard::paste_as(&mut h.app, None, true));
+    crate::feature_dims::change(&mut h.app, &length, "45 mm".into());
+    let path = std::env::temp_dir().join(format!("solidcraft-value-behind-a-paste-{}.scraft", std::process::id()));
+    crate::save_job::start(&mut h.app, "file.save_as", json!({"path": path.to_string_lossy()}));
+    assert!(h.app.computing_since().is_some(), "the paste goes on");
+    for _ in 0..500 {
+        if h.app.saving.is_none() {
+            break;
+        }
+        h.frames(1);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut saved = solidcraft_engine_app::session();
+    saved.execute("doc.open", &json!({"path": path.to_string_lossy()})).unwrap();
+    let v = volume(&mut saved);
+    std::fs::remove_file(&path).unwrap();
+    assert!((v - drawn - 3000.0).abs() < 1.0, "{v} in the file, {drawn} before the change");
+    until_settled(&mut h);
+    assert_eq!(component_names(&h).len(), before + 2, "both copies are in: {:?}", status(&h));
+}
+
 /// Cancel leaves the design as it was and drops the copies still waiting; the same paste can be
 /// asked for again.
 #[test]

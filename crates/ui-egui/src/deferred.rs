@@ -770,16 +770,30 @@ impl SolveApp {
     /// Land the values changed and not in yet, with what was asked for before them, waiting for the
     /// rest of their evaluation: a save writes the design with them, as it did when they computed
     /// on the window thread. During a file operation, which refuses commands, they land after it.
+    /// They go past a command computed whole ([`computes_whole`]), so a save never waits for a
+    /// large paste: that one is then computed again for what they leave.
     pub(crate) fn land_changes(&mut self) {
+        let mut passed = None;
         while self.change_is_on_its_way() && !self.file_operation_runs() {
+            if self.deferred.as_ref().is_some_and(|job| job.whole.is_some()) {
+                passed = self.deferred.take();
+            }
             let ahead = (self.deferred.as_ref().map(|job| job.serial), self.deferred_queue.len());
-            match self.deferred.as_ref().map(|job| (job.serial, job.whole.is_some())) {
-                Some((_, true)) => return,
-                Some((serial, false)) => self.finish_heavy(serial),
-                None => _ = self.start_next_queued(),
+            if let Some(serial) = ahead.0 {
+                self.finish_heavy(serial);
+            } else if let Some(next) = self.deferred_queue.iter().position(|(id, _, _)| !computes_whole(id)) {
+                self.start_queued(next);
             }
             if ahead == (self.deferred.as_ref().map(|job| job.serial), self.deferred_queue.len()) {
-                return;
+                break;
+            }
+        }
+        if let Some(mut job) = passed {
+            if self.deferred.is_none() {
+                self.deferred = Some(job);
+            } else {
+                let (id, params) = std::mem::take(&mut job.command);
+                self.deferred_queue.insert(0, (id, params, job.serial));
             }
         }
     }
@@ -793,6 +807,11 @@ impl SolveApp {
         if self.file_operation_runs() && self.deferred_queue.get(next).is_some_and(|(id, _, _)| id == CHANGE) {
             return false;
         }
+        self.start_queued(next)
+    }
+
+    /// Start the command at `next` in the queue. True when it was a paste and is in.
+    fn start_queued(&mut self, next: usize) -> bool {
         let (id, params, serial) = self.deferred_queue.remove(next);
         let param_changes = (id == "parameters.change").then(|| params.clone());
         let r = self.run_heavy_as(&id, params, serial);
