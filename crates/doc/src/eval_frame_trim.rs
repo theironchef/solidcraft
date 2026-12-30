@@ -130,8 +130,9 @@ pub(super) fn section(
 }
 
 /// Build a member: its section run along its line, each end square at the line's end or cut in
-/// its plane (`ends`, normals out of the member).
-fn build(m: &Laid, ends: &[Option<Plane>; 2], (feature, kernel_order): (u64, bool)) -> Result<Traced> {
+/// its plane (`ends`, normals out of the member). Its faces are named as those of Frame Member
+/// `feature`; `faces`: how they are numbered, under `key` ([`super::Faces::numbers`]).
+fn build(m: &Laid, ends: &[Option<Plane>; 2], (feature, key, faces): (u64, &str, Faces<'_>)) -> Result<Traced> {
     // The extrusion range, and which ends are then cut at a slant (the kernel's: the ends must
     // leave the whole section between them).
     let data::Extent { from, to, cut: [s_cut, e_cut] } =
@@ -149,14 +150,13 @@ fn build(m: &Laid, ends: &[Option<Plane>; 2], (feature, kernel_order): (u64, boo
         })
     });
     // Each face numbered by what it was built from, as Frame Member numbers it (#23812), where
-    // the history says so; else, and for a member without `Feature::section_face_order`, by the
-    // kernel's order.
-    let segments = std::iter::once(&m.region.outer).chain(&m.region.holes).map(|l| l.segs.len()).sum();
-    let numbers = if kernel_order { None } else { crate::lineage::section_numbers(&body, segments) };
+    // the history says so; for a member without `Feature::section_face_order`, as the trim has had
+    // it since the design was opened; else by the kernel's order.
+    let numbers = faces.numbers(key, &body, std::slice::from_ref(&m.region));
     let number = |k: usize| numbers.as_ref().and_then(|n| n.get(k).copied()).unwrap_or(k);
     let caps = caps.map(|cap| cap.map(number));
     // A marked member's faces are named after its line too, as Frame Member names them.
-    let role = |r: String| if kernel_order { r } else { format!("{}:{r}", m.id) };
+    let role = |r: String| if faces.kernel_order { r } else { format!("{}:{r}", m.id) };
     let mut body = match &numbers {
         Some(n) => crate::lineage::numbered_rebuilt_as(body, feature, &n.iter().map(|k| role(format!("face:{k}"))).collect::<Vec<_>>()),
         None => crate::lineage::numbered_rebuilt(body, feature),
@@ -232,7 +232,7 @@ fn current_ends(st: &ModelState, rec: &MemberRecord, laid: &Laid) -> [Option<Pla
 /// that end replaced by stock run out to it (a slanted end may need both: the stock ends in it), the
 /// stock kept inside the other end's cut. ponytail: extending loses a notch in the half it replaces
 /// (where a tube overlaps it).
-fn recut(laid: &Laid, current: &[Option<Plane>; 2], end: Plane, k: usize, body: Traced, feature: (u64, bool), name: &str) -> Result<Traced> {
+fn recut(laid: &Laid, current: &[Option<Plane>; 2], end: Plane, k: usize, body: Traced, faces: (u64, &str, Faces<'_>), name: &str) -> Result<Traced> {
     let keep = |t: Traced, what: &str| -> Result<Traced> {
         if t.lineage.is_none() {
             return Err(DocError::Invalid(format!("the trimmed member's face identities could not be preserved ({what})")));
@@ -251,7 +251,7 @@ fn recut(laid: &Laid, current: &[Option<Plane>; 2], end: Plane, k: usize, body: 
     // section is wide, a mitre there reaches past the middle.
     let halves = if k == 0 { [Some(end), Some(back)] } else { [Some(back), Some(end)] };
     let make_stock = || -> Result<Traced> {
-        let stock = build(laid, &halves, feature)?;
+        let stock = build(laid, &halves, faces)?;
         Ok(match current.get(1 - k).copied().flatten() {
             Some(other) => match kernel::half_space(&stock.body, &other, false)? {
                 (Some(part), tool) => Traced::step(part, &[&stock, &crate::lineage::numbered_tool(tool)]),
@@ -910,7 +910,7 @@ fn corner_stops(
         if stepped || !check.is_empty() || open(a) || open(b) {
             let mut ends = *current;
             *ends.get_mut(which).ok_or_else(no_seat)? = Some(plane);
-            let Ok(brace) = build(laid, &ends, (0, true)) else { continue };
+            let Ok(brace) = build(laid, &ends, (0, "", Faces { kernel_order: true, ..Faces::default() })) else { continue };
             let clear = check.iter().all(|k| {
                 let Some((_, other)) = candidates.get(k) else { return false };
                 let faces = |b: &Body| (0..b.face_count()).collect::<Vec<_>>();
@@ -1253,6 +1253,7 @@ pub(super) fn trim(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
     // Copes (to a body or a face's surface) move their target by the gap only when the trim
     // offsets at all: the one test a saved trim's offset family is required by.
     let offset_by = frame::trim_offsets(to, gap).then_some(gap);
+    let noted = NOTED.with(|noted| noted.borrow().clone());
     // Each member feature laid out once.
     let mut layouts: BTreeMap<u64, Layout> = BTreeMap::new();
     // Points and lines are found as a Frame Member's pairs find theirs: in this feature's frame.
@@ -1465,7 +1466,13 @@ pub(super) fn trim(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             }
             runs.push((c, run));
         }
-        let kernel_order = doc.feature(rec.feature).is_none_or(|f| !f.section_face_order);
+        let faces = Faces {
+            kernel_order: doc.feature(rec.feature).is_none_or(|f| !f.section_face_order),
+            kept: Some(&f.tube_faces),
+            noted: noted.as_deref(),
+            ..Faces::default()
+        };
+        let key = trimmed_tube(rec.feature, &rec.line);
         // A tip plane locates an end, but does not describe its fit.
         // Discard the replaced fits and replay the others on full stock,
         // including when the opposite end is a frame's original mitre.
@@ -1484,7 +1491,7 @@ pub(super) fn trim(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
         let plain = doc.feature(rec.feature).is_some_and(|mf| unjointed(&mf.kind, &rec.line));
         let make_stock = |ends: [Option<Plane>; 2]| -> Result<Traced> {
             if plain {
-                return build(laid, &ends, (rec.feature, kernel_order));
+                return build(laid, &ends, (rec.feature, &key, faces));
             }
             let mut stock_ends = stock_ends;
             let live = st.body(&rec.body).ok_or_else(|| DocError::Unknown(format!("body `{}`", rec.body)))?;
@@ -1492,7 +1499,9 @@ pub(super) fn trim(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             let mut body = rec.joint_stock.as_deref().map_or_else(|| live.traced(), ModelBody::historical_operand);
             for (k, (moved, end)) in moved.iter().zip(ends).enumerate() {
                 if let (true, Some(end)) = (moved, end) {
-                    body = recut(laid, &stock_ends, end, k, body, (rec.feature, kernel_order), &m.name)?;
+                    // Stock for each end, of a length of its own.
+                    let key = format!("{key}:{k}");
+                    body = recut(laid, &stock_ends, end, k, body, (rec.feature, &key, faces), &m.name)?;
                     if let Some(slot) = stock_ends.get_mut(k) {
                         *slot = Some(end);
                     }

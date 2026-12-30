@@ -5984,6 +5984,7 @@ impl Session {
         Self::doc_needs_configuration_body_name_restoration(doc)
             || (doc.reserved_body_names.is_empty() && !doc.features.is_empty() && doc.features.iter().all(|f| f.body_names.is_empty()))
             || doc.features.iter().any(|f| !f.suppressed && f.pattern_names_in_order)
+            || doc.features.iter().any(|f| solidcraft_doc::tube_faces_unkept(doc, f))
             || doc.marker.is_some_and(|m| m < doc.features.len())
     }
 
@@ -6057,6 +6058,7 @@ impl Session {
         let mut split_pins: Vec<(u64, Vec<String>)> = Vec::new();
         let mut piece_pins: Vec<(u64, Vec<(u64, String)>)> = Vec::new();
         let mut sheet_pins: Vec<(u64, Vec<solidcraft_doc::SheetWalls>)> = Vec::new();
+        let mut tube_pins: Vec<(u64, std::collections::BTreeMap<String, Vec<usize>>)> = Vec::new();
         let mut reserve: Vec<String> = Vec::new();
         // The names of the bodies each feature made, kept with the state they were read from:
         // every command pins, and reading them again searched every result's bodies (features ×
@@ -6065,12 +6067,19 @@ impl Session {
         let mut known = std::mem::take(&mut self.made_bodies);
         let mut made_bodies = MadeBodies::with_capacity(known.len());
         for (i, f) in self.doc.features.iter().enumerate() {
-            if matches!(f.kind, solidcraft_doc::FeatureKind::FrameMember { .. }) {
-                continue;
-            }
             // Results are in timeline order: the feature's own index first, the search only when not.
             let r = self.model.results.get(i).filter(|r| r.id == f.id).or_else(|| self.model.result(f.id));
             let Some(r) = r.filter(|r| r.error.is_none() && !r.skipped && !r.stale && !r.is_unkept()) else { continue };
+            if matches!(f.kind, solidcraft_doc::FeatureKind::FrameMember { .. } | solidcraft_doc::FeatureKind::FrameTrim { .. }) {
+                // The tubes of an older design keep the numbers their faces have now (#23812).
+                let numbers = solidcraft_doc::tube_faces_in_use(&self.doc, &self.model.state_before(f.id), &r.state, f);
+                if !numbers.is_empty() {
+                    tube_pins.push((f.id, numbers));
+                }
+            }
+            if matches!(f.kind, solidcraft_doc::FeatureKind::FrameMember { .. }) {
+                continue;
+            }
             let layout = r.state.pattern_body_layout(f.id);
             let made = match known.remove(&f.id).filter(|(state, _, _)| std::sync::Weak::as_ptr(state) == Arc::as_ptr(&r.state)) {
                 Some(entry) => made_bodies.entry(f.id).or_insert(entry),
@@ -6203,7 +6212,8 @@ impl Session {
         }
         self.made_bodies = made_bodies;
         let names_stand = pins.is_empty() && kept_pins.is_empty() && split_pins.is_empty();
-        if names_stand && by_place.is_empty() && piece_pins.is_empty() && sheet_pins.is_empty() && reserve.is_empty() {
+        let marks_stand = by_place.is_empty() && piece_pins.is_empty() && sheet_pins.is_empty() && tube_pins.is_empty();
+        if names_stand && marks_stand && reserve.is_empty() {
             return;
         }
         // The fingerprints that stand: taken before the pins change the design.
@@ -6215,6 +6225,7 @@ impl Session {
             .chain(by_place.iter().map(|(id, _)| *id))
             .chain(piece_pins.iter().map(|(id, _)| *id))
             .chain(sheet_pins.iter().map(|(id, _)| *id))
+            .chain(tube_pins.iter().map(|(id, _)| *id))
             .collect();
         let keep = self.model.pinned_prefix(&self.doc, &renamed);
         let doc = self.doc_mut();
@@ -6249,6 +6260,11 @@ impl Session {
         for (id, walls) in sheet_pins {
             if let Some(f) = doc.feature_mut(id) {
                 f.sheet_walls.extend(walls);
+            }
+        }
+        for (id, numbers) in tube_pins {
+            if let Some(f) = doc.feature_mut(id) {
+                f.tube_faces.extend(numbers);
             }
         }
         doc.reserved_body_names.extend(reserve);

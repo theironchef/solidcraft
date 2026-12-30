@@ -4336,6 +4336,8 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
         #[serde(default)]
         section_face_order: bool,
         #[serde(default)]
+        tube_faces: std::collections::BTreeMap<String, Vec<usize>>,
+        #[serde(default)]
         section_whole_sides: bool,
         #[serde(default)]
         pattern_names_in_order: bool,
@@ -4381,6 +4383,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 numbered_piece_order: w.numbered_piece_order,
                 name_kept_by: None,
                 section_face_order: w.section_face_order,
+                tube_faces: w.tube_faces,
                 section_whole_sides: w.section_whole_sides,
                 continuous_pipe_seat: false,
                 plate_face_history: false,
@@ -4456,6 +4459,8 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
         #[serde(default)]
         section_face_order: bool,
         #[serde(default)]
+        tube_faces: std::collections::BTreeMap<String, Vec<usize>>,
+        #[serde(default)]
         closed_surface_models: bool,
         #[serde(default)]
         complex_unit_factors: bool,
@@ -4513,6 +4518,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 numbered_piece_order: w.numbered_piece_order,
                 name_kept_by: None,
                 section_face_order: w.section_face_order,
+                tube_faces: w.tube_faces,
                 section_whole_sides: w.section_whole_sides,
                 continuous_pipe_seat: false,
                 plate_face_history: false,
@@ -4595,6 +4601,8 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
         #[serde(default)]
         section_face_order: bool,
         #[serde(default)]
+        tube_faces: std::collections::BTreeMap<String, Vec<usize>>,
+        #[serde(default)]
         section_whole_sides: bool,
         #[serde(default)]
         pattern_names_in_order: bool,
@@ -4640,6 +4648,7 @@ pub(crate) fn deserialize_features<'de, D: Deserializer<'de>>(deserializer: D) -
                 numbered_piece_order: w.numbered_piece_order,
                 name_kept_by: None,
                 section_face_order: w.section_face_order,
+                tube_faces: w.tube_faces,
                 section_whole_sides: w.section_whole_sides,
                 continuous_pipe_seat: false,
                 plate_face_history: false,

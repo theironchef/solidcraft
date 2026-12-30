@@ -4744,7 +4744,7 @@ impl Session {
             if f.suppressed {
                 continue;
             }
-            if i >= marker && rolled_back_feature_needs_body_names(f) {
+            if i >= marker && (rolled_back_feature_needs_body_names(f) || solidcraft_doc::tube_faces_unkept(&self.doc, f)) {
                 return true;
             }
             let skip: Option<&[u64]> = match &f.kind {
@@ -4814,14 +4814,27 @@ impl Session {
             .filter(|f| f.name_kept_by.as_ref().is_none_or(|kept_by| !kept_by.is_empty()))
             .map(|f| (f.id, f.name_kept_by.clone()))
             .collect();
+        // The numbers the tubes of an older frame past the marker have (#23812).
+        let tube_pins: Vec<_> = whole
+            .doc
+            .features
+            .iter()
+            .filter(|f| self.doc.feature(f.id).is_some_and(|mine| mine.tube_faces != f.tube_faces))
+            .map(|f| (f.id, f.tube_faces.clone()))
+            .collect();
         let reserve: Vec<String> = whole.doc.reserved_body_names.difference(&self.doc.reserved_body_names).cloned().collect();
-        if pins.is_empty() && piece_pins.is_empty() && reserve.is_empty() && link_pins.is_empty() {
+        if pins.is_empty() && piece_pins.is_empty() && tube_pins.is_empty() && reserve.is_empty() && link_pins.is_empty() {
             return;
         }
         // As `pin_body_names` stores names: the bodies keep the names they have, so no result
         // changes and none is evaluated again.
-        let renamed: Vec<u64> =
-            pins.iter().map(|(id, ..)| *id).chain(piece_pins.iter().map(|(id, _)| *id)).chain(link_pins.iter().map(|(id, ..)| *id)).collect();
+        let renamed: Vec<u64> = pins
+            .iter()
+            .map(|(id, ..)| *id)
+            .chain(piece_pins.iter().map(|(id, _)| *id))
+            .chain(tube_pins.iter().map(|(id, _)| *id))
+            .chain(link_pins.iter().map(|(id, ..)| *id))
+            .collect();
         let keep = self.model.pinned_prefix(&self.doc, &renamed);
         let doc = self.doc_mut();
         for (id, names, kept, [in_order, by_place]) in pins {
@@ -4835,6 +4848,11 @@ impl Session {
         for (id, kept_by) in piece_pins {
             if let Some(f) = doc.feature_mut(id) {
                 f.name_kept_by = kept_by;
+            }
+        }
+        for (id, numbers) in tube_pins {
+            if let Some(f) = doc.feature_mut(id) {
+                f.tube_faces = numbers;
             }
         }
         store_link_names(doc, link_pins);

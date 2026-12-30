@@ -981,6 +981,16 @@ impl crate::Feature {
         for n in self.sheet_walls.iter_mut().flat_map(|w| w.walls.iter_mut().chain([&mut w.face])) {
             *n = remap_frozen_faces(n, ids, bodies, frozen_faces)?;
         }
+        if matches!(self.kind, K::FrameTrim { .. }) {
+            // Its tubes are kept by the id of their Frame Member.
+            self.tube_faces = std::mem::take(&mut self.tube_faces)
+                .into_iter()
+                .map(|(tube, faces)| match tube.split_once(':').and_then(|(id, line)| Some((ids.get(&id.parse().ok()?)?, line))) {
+                    Some((id, line)) => (format!("{id}:{line}"), faces),
+                    None => (tube, faces),
+                })
+                .collect();
+        }
         for (i, n) in self.edge_names.iter_mut().enumerate() {
             let faces = frozen_faces.edges.get(i).map_or(frozen_faces, |body| frozen_faces.on(body));
             *n = remap_frozen_faces(n, ids, bodies, faces)?;

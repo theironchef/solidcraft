@@ -192,6 +192,8 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
             }
         }
     }
+    let noted = NOTED.with(|noted| noted.borrow().clone());
+    let faces = Faces::of(f, noted.as_deref());
     // Each member's Rotate turn (#15070), by its line: a piece of a turned line turns with it.
     let (ats, group_turns, own) = member_placing(&lines, &placing, (at, turn), &turns, centre);
     let (axes, plain) = section_axes(&segments, &planes, plan.as_ref(), &group_turns, &own, up)?;
@@ -280,7 +282,7 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
     // Only an Auto frame builds by Auto's rules; an Auto override elsewhere is the frame's own type (corner_ends).
     // The cut ends each member is built with ([`frame_ends`] gives the same), for the tools of tubes that overlap others.
     let (mut cut, dropped, ends) = if let Some(plan) = plan {
-        auto_members(&segments, &regions, (&placed, &unreversed), plan, (sketch_x, &drawn), (coped, Faces::of(f)), gap)?
+        auto_members(&segments, &regions, (&placed, &unreversed), plan, (sketch_x, &drawn), (coped, faces), gap)?
     } else if corner.is_none() && corners.is_empty() {
         // A frame with no corners to finish is built exactly as it always was.
         (Vec::new(), Vec::new(), Vec::new())
@@ -288,7 +290,7 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
         let tie = (planes.as_slice(), sketch_x, drawn.as_slice());
         let overrides = (corners.as_slice(), overlap_overrides.as_slice());
         let ((ends, copes), fits) = corner_ends(&segments, &regions, &placed, (*corner, *flip, gap), overrides, tie, crossing.as_ref(), coped)?;
-        let mut cut = cut_members(&segments, &regions, (&placed, &|_, _| None), &ends, copes, Faces::of(f))?;
+        let mut cut = cut_members(&segments, &regions, (&placed, &|_, _| None), &ends, copes, faces)?;
         let mut dropped = vec![false; segments.len()];
         fit_members(&segments, &regions, &placed, &ends, &fits, (&mut cut, &crossed, &mut dropped), (coped, gap))?;
         (cut, dropped, ends)
@@ -313,7 +315,7 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
     }
     if plain_jobs.len() > 1 {
         let built = kernel::map_on_threads(&plain_jobs, FIT_THREADS, |&(_, id, plane, unrev, d, len)| {
-            member_body(plane, unrev, &regions, d, (0.0, len), (id, Faces::of(f)))
+            member_body(plane, unrev, &regions, d, (0.0, len), (id, faces))
         });
         for ((m, id, ..), res) in plain_jobs.into_iter().zip(built) {
             let body = res.unwrap_or_else(|| Err(DocError::Invalid(format!("building member on line `{id}` failed"))))?;
@@ -322,7 +324,7 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
             }
         }
     } else if let Some((m, id, plane, unrev, d, len)) = plain_jobs.pop() {
-        let body = member_body(plane, unrev, &regions, d, (0.0, len), (id, Faces::of(f)))?;
+        let body = member_body(plane, unrev, &regions, d, (0.0, len), (id, faces))?;
         if let Some(slot) = made.get_mut(m) {
             *slot = Some(body);
         }
@@ -351,7 +353,7 @@ fn built(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, st: &mut M
         let plane = placed(m, *a);
         let length = a.dist(*b);
         let span = if at_start { (-reach, 0.0) } else { (length, length + reach) };
-        let more = member_body(plane, unreversed(m, *a), &regions, *b - *a, span, (id, Faces::of(f)))?;
+        let more = member_body(plane, unreversed(m, *a), &regions, *b - *a, span, (id, faces.added()))?;
         Ok(match kernel::boolean(&member.body, &more.body, BoolOp::Union)? {
             Some(joined) => Traced::step(joined, &[member, &more]),
             None => member.clone(),
@@ -1112,7 +1114,7 @@ fn cut_members(
     (placed, unreversed): Placing,
     ends: &[[Option<CutEnd>; 2]],
     copes: Vec<(usize, usize, Vec3, Vec3, f64)>,
-    faces: Faces,
+    faces: Faces<'_>,
 ) -> Result<Vec<Option<Traced>>> {
     let id = |m: usize| segments.get(m).map_or("", |s| s.0.as_str());
     // Precompute each segment's placement planes so independent members can build in parallel.
@@ -1697,18 +1699,126 @@ fn section_plane((x, y): Axes, at: Vec2, p: Vec3) -> Plane {
     Plane::new(origin, x, y).unwrap_or(Plane { origin, x, y })
 }
 
-/// How a Frame Member builds and names its tube faces, from its feature's marks: `kernel_order`,
-/// in the kernel's face order (no `Feature::section_face_order`, #23812); `whole_sides`, one wall
-/// for each smooth run of free-form section segments (`Feature::section_whole_sides`, #33294).
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Faces {
-    pub(crate) kernel_order: bool,
-    pub(crate) whole_sides: bool,
+/// The numbers the kernel gave the faces of the tubes built so far, by line
+/// ([`Feature::tube_faces`]): empty where they don't say, or where a line's tubes differ.
+type Numbers = std::sync::Mutex<BTreeMap<String, Vec<usize>>>;
+
+thread_local! {
+    /// Where the Frame Member being built on this thread notes its tubes' numbers ([`tube_faces_in_use`]).
+    static NOTED: std::cell::RefCell<Option<std::sync::Arc<Numbers>>> = const { std::cell::RefCell::new(None) };
 }
 
-impl Faces {
-    fn of(f: &Feature) -> Self {
-        Faces { kernel_order: !f.section_face_order, whole_sides: f.section_whole_sides }
+/// The key of [`Feature::tube_faces`] in a Trim/Extend for the tube on line `line` of Frame Member `feature`.
+fn trimmed_tube(feature: u64, line: &str) -> String {
+    format!("{feature}:{line}")
+}
+
+/// The numbers that the tubes of `f`, a Frame Member an older build made or a Trim/Extend of such
+/// tubes, have in this evaluation and that it doesn't store yet ([`Feature::tube_faces`]).
+/// `before` is the model it is built on, `after` the model with it. None for any other feature, and
+/// none once each tube has its own.
+pub fn tube_faces_in_use(doc: &Document, before: &ModelState, after: &ModelState, f: &Feature) -> BTreeMap<String, Vec<usize>> {
+    let mut new: Vec<String> = match &f.kind {
+        FeatureKind::FrameMember { .. } if !f.section_face_order => {
+            after.frame_members.iter().filter(|m| m.feature == f.id).map(|m| m.line.clone()).collect()
+        }
+        FeatureKind::FrameTrim { members, .. } => members
+            .iter()
+            .filter(|m| doc.feature(m.feature.0).is_some_and(|frame| !frame.section_face_order))
+            .map(|m| trimmed_tube(m.feature.0, &m.line))
+            .collect(),
+        _ => return BTreeMap::new(),
+    };
+    new.retain(|key| !f.tube_faces.contains_key(key));
+    if new.is_empty() {
+        return BTreeMap::new();
+    }
+    // The model doesn't say how a tube was numbered, and may come from a saved file: build them again.
+    let numbers = std::sync::Arc::new(Numbers::default());
+    let outer = NOTED.with(|noted| noted.replace(Some(numbers.clone())));
+    let (vals, mut st) = (doc.evaluation_values(), before.clone());
+    let built = match &f.kind {
+        FeatureKind::FrameTrim { .. } => trim(doc, &vals, f, &mut st, &mut None),
+        _ => evaluate_members(doc, &vals, f, &mut st),
+    };
+    NOTED.with(|noted| noted.replace(outer));
+    let mut found = if built.is_ok() { numbers.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { BTreeMap::new() };
+    found.retain(|key, _| !f.tube_faces.contains_key(key));
+    // A tube that says nothing keeps the kernel's numbers, and isn't asked again.
+    for key in new {
+        found.entry(key).or_default();
+    }
+    found
+}
+
+/// Whether `f` is a Frame Member or a Trim/Extend whose tubes have numbers to keep and keep none yet
+/// ([`tube_faces_in_use`]): its design was saved before they were.
+pub fn tube_faces_unkept(doc: &Document, f: &Feature) -> bool {
+    !f.suppressed
+        && match &f.kind {
+            FeatureKind::FrameMember { .. } => !f.section_face_order && f.tube_faces.is_empty(),
+            FeatureKind::FrameTrim { members, .. } => members.iter().any(|m| {
+                doc.feature(m.feature.0).is_some_and(|frame| !frame.section_face_order)
+                    && !f.tube_faces.contains_key(&trimmed_tube(m.feature.0, &m.line))
+            }),
+            _ => false,
+        }
+}
+
+/// How a Frame Member builds and names its tube faces, from its feature's marks: `kernel_order`,
+/// in the kernel's face order (no `Feature::section_face_order`, #23812), or as `kept` has it for
+/// the tube's line (`Feature::tube_faces`); `whole_sides`, one wall for each smooth run of
+/// free-form section segments (`Feature::section_whole_sides`, #33294). The kernel's order is
+/// written to `noted`.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Faces<'a> {
+    pub(crate) kernel_order: bool,
+    pub(crate) whole_sides: bool,
+    kept: Option<&'a BTreeMap<String, Vec<usize>>>,
+    noted: Option<&'a Numbers>,
+}
+
+impl<'a> Faces<'a> {
+    fn of(f: &'a Feature, noted: Option<&'a Numbers>) -> Self {
+        Faces { kernel_order: !f.section_face_order, whole_sides: f.section_whole_sides, kept: Some(&f.tube_faces), noted }
+    }
+
+    /// These for a length added to a tube, whose faces are the tube's where they meet it: numbered by
+    /// the kernel, as older builds did.
+    fn added(self) -> Self {
+        Faces { kept: None, noted: None, ..self }
+    }
+
+    /// The numbers of the faces of `body`, the tube of line `id` built from `regions`: `None` for the
+    /// kernel's.
+    fn numbers(self, id: &str, body: &kernel::Body, regions: &[Region2]) -> Option<Vec<usize>> {
+        if !self.kernel_order {
+            return section_numbers(body, regions);
+        }
+        let kept = self.kept.and_then(|kept| kept.get(id)).filter(|kept| !kept.is_empty());
+        if kept.is_none() && self.noted.is_none() {
+            return None;
+        }
+        let built = section_numbers(body, regions);
+        if let Some(noted) = self.noted {
+            let mut order = vec![0; built.as_ref().map_or(0, Vec::len)];
+            for (face, k) in built.iter().flatten().enumerate() {
+                if let Some(slot) = order.get_mut(*k) {
+                    *slot = face;
+                }
+            }
+            let mut noted = noted.lock().unwrap_or_else(|e| e.into_inner());
+            let known = noted.entry(id.to_string()).or_insert_with(|| order.clone());
+            if *known != order {
+                known.clear();
+            }
+        }
+        let kept = kept.filter(|kept| {
+            let mut sorted = kept.to_vec();
+            sorted.sort_unstable();
+            sorted.into_iter().eq(0..body.face_count())
+        })?;
+        built?.into_iter().map(|k| kept.get(k).copied()).collect()
     }
 }
 
@@ -1748,13 +1858,13 @@ fn member_body(
     regions: &[Region2],
     d: Vec3,
     (lo, hi): (f64, f64),
-    (id, faces): (&str, Faces),
+    (id, faces): (&str, Faces<'_>),
 ) -> Result<Traced> {
     let (plane, built) = along(plane, regions, d);
     let body = one_solid(extrude_section(&plane, &built, lo, hi, faces.whole_sides)?, id)?;
     let named = |body: kernel::Body, k: Vec<usize>| Traced::made(body, Some(k.into_iter().map(|k| vec![format!("face:{k}")]).collect()));
-    // A frame member without `Feature::section_face_order` keeps the kernel's numbering.
-    let numbered = |body: &kernel::Body, regions: &[Region2]| if faces.kernel_order { None } else { section_numbers(body, regions) };
+    // A frame member without `Feature::section_face_order` keeps the numbers it had when it was opened.
+    let numbered = |body: &kernel::Body, regions: &[Region2]| faces.numbers(id, body, regions);
     let (Cow::Owned(_), Some(unreversed)) = (&built, unreversed) else {
         return Ok(match numbered(&body, regions) {
             Some(k) => named(body, k),

@@ -7946,6 +7946,16 @@ pub struct Feature {
     /// feature with face names stored by an older build) keeps the names older builds gave.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub section_face_order: bool,
+    /// The numbers the faces of each tube of an older Frame Member have (`face:<k>`, #23812), by the
+    /// tube's line: that of the side swept from each segment of the section, then of the start and of
+    /// the end cap. The kernel numbers them another way round at some lengths, so they are kept as
+    /// the design opens and stay from then on: a reference to `face:17` stays on its side when the
+    /// frame is resized. An empty list, or one for another section, leaves the kernel's numbers. Not
+    /// for one with `section_face_order`, which needs none. A Trim/Extend builds such tubes again at
+    /// another length and keeps its own, by Frame Member and line (`<feature>:<line>`, and
+    /// `<feature>:<line>:<end>` for the stock it adds at one end).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tube_faces: std::collections::BTreeMap<String, Vec<usize>>,
     /// A Frame Member's section makes one wall of each smooth run of free-form segments (splines,
     /// ellipses meeting tangent, #33294), as `solid.extrude` does, where older builds made a face
     /// per segment. Set on a Frame Member when it is made; one without it (saved before then)
@@ -11665,6 +11675,7 @@ impl Document {
             numbered_piece_order: false,
             name_kept_by: None,
             section_face_order: false,
+            tube_faces: Default::default(),
             section_whole_sides: false,
             sheet_walls: Vec::new(),
             continuous_pipe_seat: false,

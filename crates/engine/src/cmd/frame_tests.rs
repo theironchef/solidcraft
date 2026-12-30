@@ -1363,6 +1363,126 @@ fn an_older_frame_member_given_to_timeline_add_keeps_its_face_names() {
     assert_eq!(built(&mut replayed).1, built(&mut older).1);
 }
 
+/// The middle of each outer side of each tube of [`resizable_frame`] at `w` × `h`, and the names there.
+fn outer_sides(s: &Session, w: f64, h: f64) -> Vec<String> {
+    let mids = [([w / 2.0, 0.0], [0.0, 1.0]), ([w, h / 2.0], [1.0, 0.0]), ([w / 2.0, h], [0.0, 1.0]), ([0.0, h / 2.0], [1.0, 0.0])];
+    let at = mids
+        .iter()
+        .flat_map(|&([x, y], [ax, ay])| [[x + 20.0 * ax, y + 20.0 * ay, 0.0], [x - 20.0 * ax, y - 20.0 * ay, 0.0], [x, y, 20.0], [x, y, -20.0]])
+        .map(Into::into)
+        .collect::<Vec<_>>();
+    solidcraft_doc::naming::face_names_at(&s.model.state(), &at)
+}
+
+fn resized(s: &mut Session, w: f64, h: f64) {
+    run(s, "parameters.change", json!({"name": "W", "expression": format!("{w} mm")}));
+    run(s, "parameters.change", json!({"name": "H", "expression": format!("{h} mm")}));
+}
+
+/// `s`'s design saved and opened again, as the app opens a file.
+fn opened(s: &Session) -> Session {
+    Session::opened_at(solidcraft_doc::format::read(&s.doc.to_json()).unwrap(), None, None)
+}
+
+/// #23812, the design in the report: its frame was made by an older build, so the tubes' faces have the kernel's
+/// numbers, which it gives another way round at some lengths. Each tube keeps the numbers it had when the design
+/// opened: the names stay on their sides at every size, and an extrude to a side still stops there.
+/// The four tubes share their names in such a design, so the picked point still has to lie on its tube: the top one
+/// moves by up to 14 here, less than half its width.
+#[test]
+fn an_older_frame_keeps_its_tubes_face_names_when_it_is_resized() {
+    let mut made = Session::default();
+    resizable_frame(&mut made);
+    let mut s = as_older_design(&made);
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, -20], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "Pin"}));
+    run(&mut s, "sketch.circle.center", json!({"center": [400, "H"], "radius": 5}));
+    run(&mut s, "sketch.finish", json!({}));
+    let frame = total_volume(&mut s);
+    run(&mut s, "solid.extrude", json!({"sketch": "Pin", "to": [400, 469.9, 20], "operation": "join", "name": "PinThrough"}));
+    assert_eq!(errors(&s), Vec::<(String, String)>::new());
+    // The pin fills the tube's bore across it, 34 between its walls.
+    let pin = total_volume(&mut s) - frame;
+    assert!(rel(pin, PI * 25.0 * 34.0) < 1e-3, "{pin}");
+    let mut s = opened(&s);
+    let before = outer_sides(&s, 977.9, 469.9);
+    assert!(before.iter().all(|n| n.starts_with("F2:face:")), "the older names: {before:?}");
+    for (w, h) in [(977.9, 480.0), (1000.0, 469.9), (1000.0, 480.0), (1203.0, 484.0), (777.0, 460.0), (977.9, 469.9)] {
+        resized(&mut s, w, h);
+        assert_eq!(errors(&s), Vec::<(String, String)>::new(), "{w} x {h}");
+        assert_eq!(outer_sides(&s, w, h), before, "{w} x {h}");
+        // The pin still runs through the top tube, whose bore it fills.
+        let mut bare = opened(&s);
+        run(&mut bare, "timeline.suppress", json!({"feature": "PinThrough", "suppressed": true}));
+        let filled = total_volume(&mut s) - total_volume(&mut bare);
+        assert!(rel(filled, pin) < 1e-3, "{w} x {h}: {filled} vs {pin}");
+        // Saved at this size and opened again, it is the same.
+        let mut again = opened(&s);
+        assert_eq!(errors(&again), Vec::<(String, String)>::new(), "{w} x {h}");
+        assert_eq!(built(&mut again).1, built(&mut s).1, "{w} x {h}");
+    }
+}
+
+/// An older frame's face numbers are kept as its design opens (#23812), as they are: no name changes, nothing is left
+/// to save, and nothing to undo. A frame made now stores none.
+#[test]
+fn an_older_frames_face_numbers_are_kept_as_it_opens() {
+    let mut made = Session::default();
+    resizable_frame(&mut made);
+    let kept = |s: &Session| s.doc.features.iter().find(|f| f.kind.type_name() == "FrameMemberFeature").unwrap().tube_faces.clone();
+    assert!(kept(&made).is_empty());
+    let older = opened(&as_older_design(&made));
+    let tubes = kept(&older);
+    assert_eq!(tubes.len(), 4);
+    for numbers in tubes.values() {
+        // One number for each face of a tube: 8 sides outside, 4 inside or 8, and two ends.
+        let mut sorted = numbers.clone();
+        sorted.sort_unstable();
+        assert!(numbers.len() >= 14 && sorted.into_iter().eq(0..numbers.len()), "{tubes:?}");
+    }
+    assert!(!older.is_dirty());
+    let again = opened(&older);
+    assert_eq!(kept(&again), tubes);
+    // Each side keeps its name far from the size it was made at too.
+    let mut far = opened(&older);
+    let before = outer_sides(&far, 977.9, 469.9);
+    for (w, h) in [(1000.0, 490.0), (600.0, 1200.0), (2500.0, 333.0)] {
+        resized(&mut far, w, h);
+        assert_eq!(outer_sides(&far, w, h), before, "{w} x {h}");
+    }
+    // Rolled back to before the frame, the design keeps them too.
+    let mut rolled = as_older_design(&made);
+    rolled.doc_mut().marker = Some(1);
+    let rolled = opened(&rolled);
+    assert_eq!((rolled.doc.marker, kept(&rolled)), (Some(1), tubes));
+}
+
+/// A Trim/Extend of an older frame's tube builds it again at another length, and keeps its own numbers for it
+/// (#23812): resized, the trimmed tube's faces keep their names too.
+#[test]
+fn an_older_frames_trimmed_tube_keeps_its_face_names_when_it_is_resized() {
+    let mut made = Session::default();
+    run(&mut made, "parameters.add", json!({"name": "W", "expression": "977.9 mm"}));
+    run(&mut made, "sketch.create", json!({"plane": "XY", "name": "Rail"}));
+    run(&mut made, "sketch.line", json!({"points": [[0, 0], ["W", 0]]}));
+    run(&mut made, "sketch.finish", json!({}));
+    run(&mut made, "frame.member", json!({"sketch": "Rail", "profile": tube(), "name": "Member1"}));
+    run(&mut made, "construct.plane.offset", json!({"base": "YZ", "offset": "W + 60 mm", "name": "Stop"}));
+    let rail = bodies(&mut made)[0].0.clone();
+    run(&mut made, "frame.trim", json!({"members": [rail], "to": {"plane": "Stop"}}));
+    let mut s = opened(&as_older_design(&made));
+    let sides = |s: &Session, w: f64| {
+        let at = [[w / 2.0, 20.0, 0.0], [w / 2.0, -20.0, 0.0], [w / 2.0, 0.0, 20.0], [w / 2.0, 0.0, -20.0], [w + 60.0, 18.5, 0.0]];
+        solidcraft_doc::naming::face_names_at(&s.model.state(), &at.map(Into::into))
+    };
+    let before = sides(&s, 977.9);
+    assert!(before.iter().all(|n| n.contains(":face:")), "{before:?}");
+    for w in [1000.0, 940.0, 1060.0, 777.0, 490.0, 469.9, 977.9] {
+        run(&mut s, "parameters.change", json!({"name": "W", "expression": format!("{w} mm")}));
+        assert_eq!(errors(&s), Vec::<(String, String)>::new(), "{w}");
+        assert_eq!(sides(&s, w), before, "{w}");
+    }
+}
+
 /// The rectangle frame's bottom (600) and left (400) members, by their boxes.
 fn bottom_and_left(s: &mut Session) -> (Measured, Measured) {
     let bs = bodies(s);
