@@ -16288,7 +16288,15 @@ pub(crate) fn plane_sel(s: &Session, pl: &PlaneRef) -> Option<Sel> {
         PlaneRef::Construction { feature, .. } => s.doc.feature(feature.0).map(|f| Sel::Plane { name: f.name.clone(), feature: Some(f.id) }),
         PlaneRef::Custom { plane } => face_sel(s, plane.origin),
         // The point picked on the face: the plane's origin can lie off the face (#3567).
-        PlaneRef::Face { at, .. } => face_sel(s, *at),
+        PlaneRef::Face { at, anchor, .. } => {
+            let there = face_sel(s, *at);
+            // The face may have moved since it was picked (a parameter, #23240): then it is the one
+            // the plane is attached to, where that is now, not what lies at the old point, if anything.
+            let mut now = anchor.as_ref().map(|anchor| crate::sketch_attachment_ui::anchored_faces(s, anchor)).unwrap_or_default();
+            let on = |sel: &Sel| if let Sel::Face { body, index, .. } = sel { Some((body.clone(), *index)) } else { None };
+            let still = there.as_ref().and_then(on).is_some_and(|there| now.iter().filter_map(on).any(|face| face == there));
+            if now.is_empty() || still { there } else { Some(now.swap_remove(0)) }
+        }
         PlaneRef::Flipped { base, .. } => plane_sel(s, base),
         PlaneRef::Sketch { sketch } => Some(Sel::Feature { id: sketch.0 }),
         _ => None,

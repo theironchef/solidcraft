@@ -7284,6 +7284,34 @@ fn a_pattern_opened_on_a_selected_component_patterns_the_component() {
     assert!(commands[0].1.get("as").is_none() && commands[0].1.get("components").is_none());
 }
 
+/// #23240: Edit Feature on a Mirror whose plane is a face shows that face in Mirror Plane after a
+/// parameter has moved it, and OK keeps the Mirror on it.
+#[test]
+fn edit_mirror_keeps_the_face_a_parameter_has_moved() {
+    let mut h = Harness::new();
+    h.app.run("parameters.add", json!({"name": "L", "expression": "20 mm"})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY", "name": "S"})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [10, 10]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app.run("solid.extrude", json!({"sketch": "S", "distance": "L", "body_name": "Bar"})).unwrap();
+    let plane = json!({"face": [5, 5, 20], "body": "Bar"});
+    let mirror = h.app.run("solid.mirror", json!({"bodies": ["Bar"], "plane": plane, "combine": true})).unwrap()["feature"].as_u64().unwrap();
+    let height = |h: &Harness| h.app.session.model.state().body("Bar").unwrap().body.exact_bounds().unwrap().max.z;
+    for (length, top) in [("20 mm", 20.0), ("30 mm", 30.0), ("12 mm", 12.0)] {
+        h.app.run("parameters.change", json!({"name": "L", "expression": length})).unwrap();
+        assert!((height(&h) - 2.0 * top).abs() < 1e-9, "{length}: {}", height(&h));
+        h.step(&json!({"call": "ui.editFeature", "params": {"feature": mirror}})).unwrap();
+        h.frames(8);
+        let d = h.app.dialog.as_ref().expect("Edit Mirror");
+        let [Sel::Face { body, point, .. }] = &d.inputs[1].items[..] else { panic!("{length}: {:?}", d.inputs[1].items) };
+        assert!(body == "Bar" && (point.z - top).abs() < 1e-9, "{length}: {body} {point}");
+        h.step(&json!({"widget": "OK"})).unwrap();
+        h.frames(8);
+        assert!(h.app.dialog.is_none(), "{length}: {:?}", h.app.dialog.as_ref().map(|d| d.error.clone()));
+        assert!((height(&h) - 2.0 * top).abs() < 1e-9, "{length}, after OK: {}", height(&h));
+    }
+}
+
 /// #34438: Mirror on the bodies of whole components says so and offers to mirror the components,
 /// as Pattern does. The button switches Object Type, and OK then places each component again. Part
 /// of a component, or a Mirror being edited, gets no offer, and Object Type still starts on Bodies.
