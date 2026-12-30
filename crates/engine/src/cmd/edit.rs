@@ -4381,7 +4381,8 @@ fn select_same_surface(s: &mut Session, p: &Value) -> Result<Value> {
             wanted.insert(body, vec![kind]);
         }
         (body, None, kind) => {
-            for sel in &s.selection {
+            // Select All on a very large design is kept as a scope: this lists its bodies.
+            for sel in &s.selected_items()? {
                 let (name, picked) = match sel {
                     Sel::Face { body, index, .. } => (body, Some(*index)),
                     // A selected body says where to look, not for what.

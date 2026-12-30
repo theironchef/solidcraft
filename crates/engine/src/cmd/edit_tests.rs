@@ -3435,6 +3435,11 @@ fn select_same_surface_takes_every_face_on_that_kind_of_surface() {
     run(&mut s, "select.set", json!({"items":[{"type":"body","name":"Plate"},{"type":"body","name":"Rod"}]}));
     assert_eq!(run(&mut s, "select.same_surface", json!({"kind":"cylinder"}))["selected"], 4);
     assert_eq!(run(&mut s, "select.same_surface", json!({"kind":"plane"}))["selected"], 8);
+    // Every shown body selected as one scope, as Select All does past 10,000 of them.
+    s.selection.clear();
+    s.selection_all_bodies = true;
+    assert_eq!(run(&mut s, "select.same_surface", json!({"kind":"cylinder"}))["selected"], 4);
+    assert!(!s.selection_all_bodies);
     assert_eq!(history, (s.undo.len(), s.redo.len()), "a selection is no undo step");
 }
 
