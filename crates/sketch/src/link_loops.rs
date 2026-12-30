@@ -207,6 +207,11 @@ fn contains(boundary: &Boundary, p: Vec2, tol: f64) -> Option<bool> {
     }
     Some(crossings % 2 == 1)
 }
+/// How near two curves of these loops lie to count as meeting.
+fn tolerance(loops: &[Boundary]) -> f64 {
+    let scale = loops.iter().map(|b| b.bounds.diagonal()).fold(1.0, f64::max);
+    (scale * 1e-10).max(1e-7)
+}
 fn boundaries(curves: &[LCurve], pts: &[Vec2]) -> Option<Vec<Boundary>> {
     let get = |i| pts.get(i).copied();
     let mut shapes = Vec::new();
@@ -280,8 +285,7 @@ fn boundaries(curves: &[LCurve], pts: &[Vec2]) -> Option<Vec<Boundary>> {
         }
         out.push(Boundary { curves: members, shapes: bound_shapes, bounds, depth: 0, signature });
     }
-    let scale = out.iter().map(|b| b.bounds.diagonal()).fold(1.0, f64::max);
-    let tol = (scale * 1e-10).max(1e-7);
+    let tol = tolerance(&out);
     let mut work = 0usize;
     for i in 0..out.len() {
         for j in i..out.len() {
@@ -397,6 +401,17 @@ fn one_chain(curves: &[LCurve], points: usize) -> bool {
         }
     }
     reached.iter().all(|seen| *seen)
+}
+
+/// Whether the loop that the curves from index `first` on make lies in the loops of the curves
+/// before them. `None` when the loops cross or touch, or can't be told apart ([`boundaries`]).
+pub(super) fn lies_in(curves: &[LCurve], pts: &[Vec2], first: usize) -> Option<bool> {
+    let loops = boundaries(curves, pts)?;
+    let (inner, outer): (Vec<&Boundary>, Vec<&Boundary>) = loops.iter().partition(|loop_| loop_.curves.iter().all(|i| *i >= first));
+    let [only] = inner.as_slice() else { return None };
+    let tol = tolerance(&loops);
+    let apart = |a: &Shape| outer.iter().flat_map(|loop_| &loop_.shapes).all(|b| clear(a, b, &[], tol, false));
+    only.shapes.iter().all(apart).then_some(only.depth == 1)
 }
 
 pub(super) fn valid(curves: &[LCurve], points: &[Vec2]) -> bool {

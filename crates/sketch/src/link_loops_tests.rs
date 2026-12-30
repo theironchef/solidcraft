@@ -294,3 +294,28 @@ fn reference_roles(old_curves: &[LCurve], a: &[Vec2], fresh_curves: &[LCurve], b
     let (fresh_lines, fresh_leaving) = line_roles(&incoming, fresh_curves, b)?;
     Some(Roles { old, fresh, old_normal, fresh_normal, old_lines, fresh_lines, old_leaving, fresh_leaving })
 }
+
+#[test]
+fn an_outline_lies_in_another_or_not_and_across_it_is_not_told() {
+    use crate::{LinkGeom, outline_lies_in};
+    let chain = |pts: &[[f64; 2]]| -> Vec<LinkGeom> {
+        let at = |i: usize| Vec2::new(pts[i % pts.len()][0], pts[i % pts.len()][1]);
+        (0..pts.len()).map(|i| LinkGeom::Line(at(i), at(i + 1))).collect()
+    };
+    // A 15 x 20 rib whose far end is a half round of radius 7.5, closed at y = 10.
+    let mut rib = chain(&[[20.0, 30.0], [20.0, 10.0], [35.0, 10.0], [35.0, 30.0]]);
+    rib.pop();
+    rib.push(LinkGeom::Arc { c: Vec2::new(27.5, 30.0), a: Vec2::new(35.0, 30.0), b: Vec2::new(20.0, 30.0) });
+    let post = |y: f64| chain(&[[25.0, y], [31.0, y], [31.0, y + 5.0], [25.0, y + 5.0]]);
+    let pin = |x: f64, y: f64| vec![LinkGeom::Circle(Vec2::new(x, y), 2.5)];
+    assert_eq!(outline_lies_in(&post(15.0), &rib), Some(true));
+    assert_eq!(outline_lies_in(&post(3.0), &rib), Some(false));
+    assert_eq!(outline_lies_in(&post(7.0), &rib), None);
+    // Under the arc and beside it, both within the box round the rib.
+    assert_eq!(outline_lies_in(&pin(27.5, 34.0), &rib), Some(true));
+    assert_eq!(outline_lies_in(&[LinkGeom::Circle(Vec2::new(34.0, 36.5), 0.5)], &rib), Some(false));
+    assert_eq!(outline_lies_in(&pin(27.5, 11.0), &rib), None);
+    assert_eq!(outline_lies_in(&pin(27.5, 12.5), &rib), None, "it touches the rib's edge");
+    assert_eq!(outline_lies_in(&post(10.0), &rib), None, "it lies along the rib's edge");
+    assert_eq!(outline_lies_in(&post(15.0)[..3], &rib), None, "an open outline");
+}

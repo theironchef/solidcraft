@@ -946,6 +946,15 @@ impl PointIndex {
     }
 }
 
+/// Whether the closed outline `inner` lies in the region that `outer` bounds (one outline and its
+/// holes). `None` when the two cross or touch, for an open outline, and for curves other than
+/// lines, arcs and circles, which are not read.
+pub fn outline_lies_in(inner: &[LinkGeom], outer: &[LinkGeom]) -> Option<bool> {
+    let first = layout(outer, LinkKind::Project).ok()?.curves.len();
+    let both = layout(&[outer, inner].concat(), LinkKind::Project).ok()?;
+    loops::lies_in(&both.curves, &both.pts, first)
+}
+
 fn layout(geom: &[LinkGeom], kind: LinkKind) -> Result<Layout> {
     if geom.len() > MAX_LINK_ENTITIES {
         return Err(SketchError::TooLarge);

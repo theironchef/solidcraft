@@ -7,8 +7,9 @@
 //!
 //! Such a face is an extrude's cap, and the sides that extrude made still bound its part of the
 //! wider face. Where they leave one gap, and the extrude's own sketch has the straight line that
-//! ran there, that line closes the part: every point of it is known exactly. A part that cannot
-//! be told this way is not guessed.
+//! ran there, that line closes the part: every point of it is known exactly. The feet of posts and
+//! the rims of holes that lie in the part belong to it too. A part that cannot be told this way
+//! is not guessed.
 
 use std::collections::BTreeSet;
 
@@ -19,6 +20,9 @@ use solidcraft_sketch::{CurveKind, LinkGeom, LinkKind};
 use super::Resolved;
 use crate::{Document, FaceAnchor, FeatureKind, ModelState};
 
+/// A piece of a face's outline, with the name of its edge.
+type Named<'a> = (&'a LinkGeom, &'a String);
+
 /// What a sketch on a face of the old kernel is given of the face it finds.
 pub(super) enum Part {
     /// The face is still the one that was sketched on.
@@ -26,6 +30,9 @@ pub(super) enum Part {
     /// The outline of the sketched face alone, and the names of its edges (none for the line that
     /// closes it).
     Own(Vec<LinkGeom>, Vec<String>),
+    /// The same, without an inner outline of the wider face that lies across that line, or that
+    /// can't be placed on one side of it.
+    OwnLess(Vec<LinkGeom>, Vec<String>),
     /// The face is part of a wider one now, and which part can't be told exactly.
     Unknown,
 }
@@ -45,13 +52,15 @@ pub(super) fn sketched_part(doc: &Document, st: &ModelState, plane: &Plane, kind
     }
     let tolerance = (body.body.size() * 1e-7).max(1e-6);
     match own_outline(doc, st, plane, &written, now, resolved, tolerance) {
-        Some((geom, edges)) => Part::Own(geom, edges),
+        Some((geom, edges, true)) => Part::Own(geom, edges),
+        Some((geom, edges, false)) => Part::OwnLess(geom, edges),
         None => Part::Unknown,
     }
 }
 
 /// The outline of the cap `name` within the face `now`: the edges the cap's extrude made, closed
-/// by the one line of its sketch that no edge stands for any more.
+/// by the one line of its sketch that no edge stands for any more, and the inner outlines of the
+/// face that lie in it; `false` when one of these could not be placed.
 #[allow(clippy::too_many_arguments)]
 fn own_outline(
     doc: &Document,
@@ -61,20 +70,22 @@ fn own_outline(
     now: &str,
     resolved: &Resolved,
     tolerance: f64,
-) -> Option<(Vec<LinkGeom>, Vec<String>)> {
+) -> Option<(Vec<LinkGeom>, Vec<String>, bool)> {
     let maker = crate::persistent_name::made_by(name)?;
     let made = format!("F{maker}:");
     if !matches!(name.strip_prefix(&made)?, "top" | "bottom" | "start") || resolved.edge_names.len() != resolved.geom.len() {
         return None;
     }
     let side = format!("{made}side:");
-    let (mut geom, mut edges, mut present) = (Vec::new(), Vec::new(), BTreeSet::new());
+    let (mut geom, mut edges, mut present, mut others) = (Vec::new(), Vec::new(), BTreeSet::new(), Vec::new());
     for (piece, edge) in resolved.geom.iter().zip(&resolved.edge_names) {
         // An edge is named by its two faces; the other one is the side the extrude made, or not.
         if let Some(curve) = edge.split('|').filter(|face| *face != now).find_map(|face| face.strip_prefix(&side)) {
             present.insert(curve.to_string());
             geom.push(piece.clone());
             edges.push(edge.clone());
+        } else {
+            others.push((piece, edge));
         }
     }
     let (from, to) = loose_ends(&geom, tolerance)?;
@@ -95,20 +106,56 @@ fn own_outline(
     }
     geom.push(LinkGeom::Line(from, to));
     edges.push(String::new());
-    Some((geom, edges))
+    let (mut inner, mut placed) = (Vec::new(), true);
+    for outline in inner_outlines(others, [from, to], tolerance) {
+        // It crosses no edge of the face, so it is in the part or out of it as a whole, unless it
+        // lies across the line that closes the part.
+        let pieces: Vec<LinkGeom> = outline.iter().map(|(piece, _)| (*piece).clone()).collect();
+        match solidcraft_sketch::outline_lies_in(&pieces, &geom) {
+            Some(true) => inner.extend(outline),
+            Some(false) => {}
+            None => placed = false,
+        }
+    }
+    for (piece, edge) in inner {
+        geom.push(piece.clone());
+        edges.push(edge.clone());
+    }
+    Some((geom, edges, placed))
+}
+
+/// The pieces of `others`, each with its edge's name, in connected outlines, without the one that
+/// runs on from `ends`: the rest of the wider face's own outline.
+fn inner_outlines<'a>(mut others: Vec<Named<'a>>, ends: [Vec2; 2], tolerance: f64) -> Vec<Vec<Named<'a>>> {
+    // Everything connected with the points `open`, added to `outline`.
+    let connected = |others: &mut Vec<Named<'a>>, mut open: Vec<Vec2>, mut outline: Vec<Named<'a>>| {
+        while let Some(at) = others.iter().position(|(piece, _)| ends_of(piece).iter().any(|p| open.iter().any(|q| p.dist(*q) <= tolerance))) {
+            let next = others.swap_remove(at);
+            open.extend(ends_of(next.0));
+            outline.push(next);
+        }
+        outline
+    };
+    connected(&mut others, ends.to_vec(), Vec::new());
+    let mut outlines = Vec::new();
+    while let Some(first) = others.pop() {
+        outlines.push(connected(&mut others, ends_of(first.0), vec![first]));
+    }
+    outlines
+}
+
+/// The two ends of `piece`, none for a closed curve.
+fn ends_of(piece: &LinkGeom) -> Vec<Vec2> {
+    match piece {
+        LinkGeom::Line(a, b) | LinkGeom::Arc { a, b, .. } | LinkGeom::Conic { a, b, .. } => vec![*a, *b],
+        LinkGeom::Spline { pts, periodic: false, .. } => pts.first().into_iter().chain(pts.last()).copied().collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The two ends at which the open chain `geom` stops, when it stops at exactly two.
 fn loose_ends(geom: &[LinkGeom], tolerance: f64) -> Option<(Vec2, Vec2)> {
-    let ends: Vec<Vec2> = geom
-        .iter()
-        .filter_map(|piece| match piece {
-            LinkGeom::Line(a, b) | LinkGeom::Arc { a, b, .. } | LinkGeom::Conic { a, b, .. } => Some([*a, *b]),
-            LinkGeom::Spline { pts, periodic: false, .. } => Some([*pts.first()?, *pts.last()?]),
-            _ => None,
-        })
-        .flatten()
-        .collect();
+    let ends: Vec<Vec2> = geom.iter().flat_map(ends_of).collect();
     let mut loose = ends.iter().enumerate().filter(|(i, p)| !ends.iter().enumerate().any(|(j, q)| j != *i && p.dist(*q) <= tolerance));
     let (Some((_, from)), Some((_, to)), None) = (loose.next(), loose.next(), loose.next()) else { return None };
     Some((*from, *to))

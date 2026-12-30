@@ -4516,6 +4516,13 @@ pub(crate) fn refresh_sketch_links_with(
                     match merged_face::sketched_part(doc, st, plane, l.kind, anchor, &r) {
                         merged_face::Part::Whole => {}
                         merged_face::Part::Own(geom, edge_names) => (r.geom, r.edge_names) = (geom, edge_names),
+                        merged_face::Part::OwnLess(geom, edge_names) => {
+                            (r.geom, r.edge_names) = (geom, edge_names);
+                            warn.push(format!(
+                                "the face this sketch was made on, `{}`, is one face with its neighbour now, and an outline on it that can't be placed on one side of the line between the two is left out of the sketch; check what is built from it",
+                                anchor.target.name
+                            ));
+                        }
                         merged_face::Part::Unknown => warn.push(format!(
                             "the face this sketch was made on, `{}`, is one face with its neighbour now and the sketch takes all of it; check what is built from it",
                             anchor.target.name

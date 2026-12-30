@@ -185,11 +185,12 @@ fn a_cap_name_the_picked_face_would_not_have_had_is_not_guessed() {
 /// put 0.0003 mm below the wall's end and 0.7 mm into the wall, and cuts 20 mm back. `format` is
 /// the design format it was saved in. With `piece`, two features before these made a block that
 /// the wall was joined to and touches along an edge alone, so wall and rib are a piece of their
-/// own beside the block, whose body keeps the name. Returns the model and Back's number.
-fn rib_cut_back(format: &str, foot: f64, piece: bool) -> (crate::Model, u64) {
+/// own beside the block, whose body keeps the name. A `post`, x and y from corner to corner, stands
+/// 40 high through the rib. Returns the model and Back's number.
+fn rib_cut_back(format: &str, foot: f64, piece: bool, post: Option<[[f64; 2]; 2]>) -> (crate::Model, u64) {
     use serde_json::json;
     let first = if piece { 3 } else { 1 };
-    let (wall_id, rib, back_id, cut) = (first + 1, first + 3, first + 4, first + 5);
+    let (wall_id, rib, back_id, cut) = (first + 1, first + 3, first + if post.is_some() { 6 } else { 4 }, first + if post.is_some() { 7 } else { 5 });
     let end_name = format!("F{rib}:top");
     let rectangle = |[x0, x1]: [f64; 2], [y0, y1]: [f64; 2]| {
         json!({
@@ -234,6 +235,12 @@ fn rib_cut_back(format: &str, foot: f64, piece: bool) -> (crate::Model, u64) {
         {"id": back_id, "name": "Back", "type": "sketch", "suppressed": false, "plane": plane, "sketch": back},
         extrude(cut, "Cut", back_id, "cut", "negative")
     ]});
+    if let Some([x, y]) = post {
+        let mut stands = extrude(rib + 2, "Post", rib + 1, "join", "positive");
+        stands["extent"]["distance"] = json!("40 mm");
+        let drawn = json!({"id": rib + 1, "name": "Sketch4", "type": "sketch", "suppressed": false, "plane": xy, "sketch": rectangle(x, y)});
+        design["features"].as_array_mut().unwrap().splice(4..4, [drawn, stands]);
+    }
     if piece {
         let features = design["features"].as_array_mut().unwrap();
         features[1]["operation"] = json!("join");
@@ -279,13 +286,13 @@ fn assert_rib_end(model: &crate::Model, back: u64) {
 
 #[test]
 fn a_cut_from_a_rib_end_that_is_one_face_with_the_wall_now_takes_the_rib_alone() {
-    let (model, back) = rib_cut_back("solidcraft/48", 10.0, false);
+    let (model, back) = rib_cut_back("solidcraft/48", 10.0, false, None);
     assert_rib_end(&model, back);
 }
 
 #[test]
 fn a_rib_end_on_a_piece_split_off_its_body_keeps_its_part_of_the_face() {
-    let (model, back) = rib_cut_back("solidcraft/48", 10.0, true);
+    let (model, back) = rib_cut_back("solidcraft/48", 10.0, true, None);
     // The block kept the name the sketch is attached by; the wall is the piece.
     let state = model.state();
     let faces = |body: &crate::ModelBody| crate::naming::names(body).faces.clone();
@@ -298,7 +305,29 @@ fn a_rib_end_on_a_piece_split_off_its_body_keeps_its_part_of_the_face() {
 #[test]
 fn a_rib_end_whose_part_of_the_face_cannot_be_told_is_taken_whole_and_says_so() {
     // The rib was drawn 4 mm into the wall: no line of its sketch runs where the two ends met.
-    let (model, back) = rib_cut_back("solidcraft/48", 6.0, false);
+    let (model, back) = rib_cut_back("solidcraft/48", 6.0, false, None);
     let warning = model.result(back).unwrap().warning.clone().unwrap_or_default();
     assert!(warning.contains("one face with its neighbour"), "{warning}");
+}
+
+#[test]
+fn a_post_on_a_rib_end_that_is_one_face_with_the_wall_keeps_its_foot() {
+    // On the rib the cut leaves the post's foot out; on the wall it doesn't concern the sketch.
+    let rib = [[20.0, 10.0], [20.0, 30.0], [35.0, 10.0], [35.0, 30.0]];
+    let foot = [[25.0, 15.0], [25.0, 20.0], [31.0, 15.0], [31.0, 20.0]];
+    for (post, feet) in [([[25.0, 31.0], [15.0, 20.0]], &foot[..]), ([[25.0, 31.0], [3.0, 7.0]], &[])] {
+        let (model, back) = rib_cut_back("solidcraft/48", 10.0, false, Some(post));
+        let mut expected: Vec<[f64; 2]> = rib.iter().chain(feet).copied().collect();
+        expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let corners = sketched_corners(&model, back);
+        assert_eq!(corners.len(), expected.len(), "{corners:?}");
+        assert!(corners.iter().zip(&expected).all(|(a, b)| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9), "{corners:?}");
+        assert!(model.result(back).unwrap().warning.is_none(), "{:?}", model.result(back));
+    }
+    // Across the line where the two ends met, the post belongs to neither alone: the rib's outline
+    // stays, and the sketch says what it leaves out.
+    let (model, back) = rib_cut_back("solidcraft/48", 10.0, false, Some([[25.0, 31.0], [8.0, 15.0]]));
+    assert_eq!(sketched_corners(&model, back).len(), 4);
+    let warning = model.result(back).unwrap().warning.clone().unwrap_or_default();
+    assert!(warning.contains("on one side of the line between the two"), "{warning}");
 }

@@ -185,6 +185,7 @@ pub use link::SectionReading;
 pub use link::SketchPlacement;
 pub use link::SurfaceDirection;
 pub use link::TextExprs;
+pub use link::outline_lies_in;
 pub use link::sketch_axis_geom;
 pub use loops3d::ClosedLoop3D;
 pub use loops3d::ClosedLoops3D;

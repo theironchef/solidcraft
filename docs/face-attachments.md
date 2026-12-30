@@ -54,7 +54,9 @@ still named by the sketch line it runs along, so a wall a Join merged from two e
 attaches by the first one's name and answers to the other's. A
 sketch 0.30.1 saved on an extrude's end that its kernel had left apart from a flush neighbour
 keeps that end alone, closed by the line the two were drawn against, and warns when no such line
-closes it (#14525). That holds for a design opened straight from 0.30.1's format: one saved again
+closes it (#14525). The feet of posts and the rims of holes on that end stay in its outline; one
+that touches or crosses the closing line, or has other curves than lines, arcs and circles, is left out,
+with a warning. That holds for a design opened straight from 0.30.1's format: one saved again
 in a format from 49 to 91 carries no `old_kernel_frame` mark, and its sketch takes the whole
 face without a warning. A side drawn on several sketch
 curves at once (two squares drawn edge to edge leave two coincident lines along the shared edge;
