@@ -5445,7 +5445,8 @@ pub(crate) fn reconverted_face_on(
 /// of one of `bodies` (the name's root, before its first `@` or `#`: `F73:side:l47` of
 /// `F73:side:l47@F90.1@F174.1`), so only how the face was told apart changed, as when its name
 /// was worked out from geometry before Align kept history (#20308, #22919). So may a cap name a
-/// join gave by where the face lies (see [`cap_named_by_height`]). A face whose own
+/// join gave by where the face lies (see [`cap_named_by_height`]), and the name of a wall after
+/// the other of two curves drawn on each other ([`wall_of_a_line_drawn_twice`]). A face whose own
 /// root is gone (its sketch curve deleted and drawn again) is still lost, and so are a name
 /// saved before format 14 ([`LEGACY_MARK`]), whose faces were cut differently, and a sheet's
 /// face name.
@@ -5457,10 +5458,28 @@ pub(crate) fn refound_at_saved_point<'b>(name: &str, at: Vec3, bodies: impl Into
     if root.is_empty() {
         return false;
     }
-    bodies
-        .into_iter()
-        .filter(|b| !b.body.is_mesh())
-        .any(|b| face_names(b).iter().any(|own| name_root(own) == root) || cap_named_by_height(b, name, at))
+    bodies.into_iter().filter(|b| !b.body.is_mesh()).any(|b| {
+        face_names(b).iter().any(|own| name_root(own) == root) || cap_named_by_height(b, name, at) || wall_of_a_line_drawn_twice(b, name, at)
+    })
+}
+
+/// Whether `name` is the wall an extrude made from one of two sketch curves drawn on each other,
+/// and the face at the saved point `at` is that wall, named after the other. Which of the two an
+/// extrude's wall was named after hung on the last bits of their points, so a projection saved
+/// with one name found nothing once the wall had the other (#23046). The curve must still be
+/// under the wall; the caller takes the face only when what it reads from it is unchanged.
+fn wall_of_a_line_drawn_twice(b: &ModelBody, name: &str, at: Vec3) -> bool {
+    let Some((plane, role, sketch)) = guessed_extrude_role(b, name) else { return false };
+    let Some(curve) = role.strip_prefix("side:") else { return false };
+    let under = |id: &str| {
+        let shape = sketch.sketch.curves.iter().position(|c| c.id == id && !c.construction).and_then(|k| sketch.sketch.shape(k));
+        shape.is_some_and(|shape| shape.dist(plane.to_local(at)) <= saved_point_tolerance(b))
+    };
+    let walls = name_root(name).strip_suffix(curve).unwrap_or_default();
+    under(curve)
+        && faces_at_saved_point(b, at)
+            .into_iter()
+            .any(|(face, _)| face_names(b).get(face).and_then(|own| name_root(own).strip_prefix(walls)).is_some_and(under))
 }
 
 /// Whether `name` is the cap name an extrude without history gave the flat face of `b` the saved

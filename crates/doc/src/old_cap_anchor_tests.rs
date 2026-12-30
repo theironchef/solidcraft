@@ -178,3 +178,67 @@ fn a_cap_name_the_picked_face_would_not_have_had_is_not_guessed() {
         }
     }
 }
+
+/// Block, 40 x 30 x 14, whose outline has its side x = 40 drawn twice (`l2`, and `l5` on it), as
+/// #23046 has. Its wall there is named after `l2`; Side projects that wall by the name after `l5`,
+/// which the design was saved with, `height` high.
+fn wall_projected_by_the_name_of_its_other_line(l5: [[f64; 2]; 2], height: f64) -> crate::Model {
+    use serde_json::json;
+    let line = |id: &str, a: usize, b: usize| json!({"id": id, "type": "line", "a": a, "b": b, "construction": false});
+    let point = |id: &str, pos: [f64; 2]| json!({"id": id, "pos": pos});
+    let origin = json!({"id": "origin", "pos": [0.0, 0.0], "fixed": true});
+    let outline = json!({
+        "points": [origin, point("p1", [0.0, 0.0]), point("p2", [40.0, 0.0]), point("p3", [40.0, 30.0]), point("p4", [0.0, 30.0]),
+                   point("p5", l5[0]), point("p6", l5[1])],
+        "curves": [line("l1", 1, 2), line("l2", 2, 3), line("l3", 3, 4), line("l4", 4, 1), line("l5", 5, 6)],
+        "constraints": [],
+        "counters": {"p": 6, "l": 5}
+    });
+    let linked = |mut v: serde_json::Value| {
+        v["link"] = json!("j1");
+        v
+    };
+    let side = json!({
+        "points": [origin, linked(point("p1", [0.0, 0.0])), linked(point("p2", [30.0, 0.0])), linked(point("p3", [30.0, height])),
+                   linked(point("p4", [0.0, height]))],
+        "curves": [linked(line("l1", 1, 2)), linked(line("l2", 2, 3)), linked(line("l3", 3, 4)), linked(line("l4", 4, 1))],
+        "links": [{"id": "j1", "kind": "project", "face_name": "F2:side:l5",
+                   "source": {"type": "face", "body": "Block", "at": [40.0, 12.0, 5.0]}}],
+        "constraints": [],
+        "counters": {"p": 4, "l": 4, "j": 1}
+    });
+    let design = json!({
+        "format": "solidcraft/48",
+        "name": "Side drawn twice",
+        "next_id": 4,
+        "params": [],
+        "features": [
+            {"id": 1, "name": "Block Outline", "type": "sketch", "suppressed": false, "sketch": outline, "plane": {"type": "origin", "name": "XY"}},
+            {"id": 2, "name": "Block", "type": "extrude", "sketch": 1, "operation": "new_body", "suppressed": false, "body_names": ["Block"],
+             "profiles": {"type": "curves", "loops": [["l1", "l2", "l3", "l4"]]},
+             "extent": {"distance": "14 mm", "direction": "positive", "convention": "total_distance"}},
+            {"id": 3, "name": "Side", "type": "sketch", "suppressed": false, "sketch": side,
+             "plane": {"type": "custom", "plane": {"origin": [40.0, 0.0, 0.0], "x_dir": [0.0, 1.0, 0.0], "y_dir": [0.0, 0.0, 1.0]}}}
+        ]
+    });
+    evaluate(&Document::from_json(&design.to_string()).unwrap())
+}
+
+/// #23046: a wall projected by the name after one of two lines drawn on each other is found
+/// again when the wall is named after the other. A wall that changed is still lost, and so is
+/// one whose other line has gone elsewhere.
+#[test]
+fn a_projected_wall_is_found_by_either_of_two_lines_drawn_on_each_other() {
+    let on_it = [[40.0, 0.0], [40.0, 30.0]];
+    let model = wall_projected_by_the_name_of_its_other_line(on_it, 14.0);
+    let side = model.result(3).unwrap();
+    assert_eq!(side.error, None);
+    assert!(side.warning.as_deref().is_some_and(|w| w.contains("`F2:side:l5` has a new name")), "{:?}", side.warning);
+    let ends: Vec<[f64; 2]> = model.state().sketch(3).unwrap().sketch.points.iter().map(|p| [p.pos.x, p.pos.y]).collect();
+    assert_eq!(ends, [[0.0, 0.0], [0.0, 0.0], [30.0, 0.0], [30.0, 14.0], [0.0, 14.0]]);
+
+    for (l5, height) in [(on_it, 13.0), ([[60.0, 0.0], [60.0, 30.0]], 14.0)] {
+        let error = wall_projected_by_the_name_of_its_other_line(l5, height).result(3).unwrap().error.clone();
+        assert!(error.as_deref().is_some_and(|e| e.contains("projected face of Block")), "{error:?}");
+    }
+}
