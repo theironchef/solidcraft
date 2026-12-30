@@ -131,8 +131,12 @@ impl Histories {
         }
         // One with no bodies named changes those of its own component, this body's while it is there.
         let of = state.body(body).map(|b| doc.model_body_component(b));
+        // One can also name features, for the bodies they made: this one, not another it used up.
+        let made: BTreeSet<u64> = self.steps.iter().filter(|(_, bodies)| bodies.contains(&asked)).map(|(id, _)| *id).collect();
         let works_on = |f: &Feature| {
-            f.participants.iter().chain(&f.kind.input_bodies()).any(|b| b == body) || (f.has_implicit_boolean_targets() && Some(f.component) == of)
+            f.participants.iter().chain(&f.kind.input_bodies()).any(|b| b == body)
+                || f.feature_body_ids().iter().any(|id| made.contains(&id.0))
+                || (f.has_implicit_boolean_targets() && Some(f.component) == of)
         };
         let suppressed = doc.features.iter().filter(|f| f.suppressed && !going.contains(&f.id) && works_on(f)).map(|f| f.id).collect();
         Ok(History { going, staying, suppressed })
