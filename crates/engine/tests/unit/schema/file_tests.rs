@@ -35,11 +35,11 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<ExportMeshParams>(), &["bodies", "chord", "curved_faces", "flat_faces", "path", "quality", "visible_only"]);
     assert_keys(
         input_schema_for::<ExportStlParams>(),
-        &["ascii", "bodies", "chord", "curved_faces", "flat_faces", "lay_on_print_faces", "path", "quality", "solids", "visible_only"],
+        &["ascii", "bodies", "chord", "curved_faces", "flat_faces", "lay_on_print_faces", "orient", "path", "quality", "solids", "visible_only"],
     );
     assert_keys(
         input_schema_for::<Export3mfParams>(),
-        &["bodies", "chord", "curved_faces", "flat_faces", "lay_on_print_faces", "objects", "path", "quality", "visible_only"],
+        &["bodies", "chord", "curved_faces", "flat_faces", "lay_on_print_faces", "objects", "orient", "path", "quality", "visible_only"],
     );
     assert_keys(
         input_schema_for::<ExportUrdfParams>(),
@@ -94,6 +94,7 @@ fn schemas_and_the_key_check_agree() {
             "name",
             "objects",
             "options",
+            "orient",
             "overwrite",
             "path",
             "physics",
@@ -509,6 +510,10 @@ fn strict_keeps_todays_errors() {
         ("file.export", json!({"path": at("a.sdf"), "render_setup": 5})),
         ("file.export_stl", json!({"path": at("a.stl"), "lay_on_print_faces": "yes"})),
         ("file.export_3mf", json!({"path": at("a.3mf"), "lay_on_print_faces": [true]})),
+        ("file.export", json!({"path": at("a.step"), "orient": {"down": "top"}})),
+        ("file.export", json!({"path": at("a.stl"), "orient": {"down": "up"}})),
+        ("file.export_stl", json!({"path": at("a.stl"), "orient": {"rotate": [90]}})),
+        ("file.export_3mf", json!({"path": at("a.3mf"), "orient": {"mirror": true}})),
         ("doc.open", json!({"path": ""})),
         ("doc.open", json!({"path": "  "})),
         ("doc.open", json!({"path": 5})),
@@ -706,6 +711,7 @@ fn export_replies_match_the_output_schema() {
         // body is a part of a component's object, so it stays as it lies).
         json!({"path": at("i.stl"), "lay_on_print_faces": true}),
         json!({"path": at("j.3mf"), "objects": "component", "lay_on_print_faces": true}),
+        json!({"path": at("n.stl"), "orient": {"mirror": "yz", "down": "front", "rotate": [0, 0, 45]}}),
         json!({"path": at("k.step"), "writer": "cadmpeg"}),
         json!({"path": at("l.igs"), "writer": "cadmpeg"}),
         json!({"path": at("m.3dm")}),

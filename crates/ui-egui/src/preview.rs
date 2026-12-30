@@ -1838,6 +1838,12 @@ pub fn compute(s: &Session, cmds: &[(String, Value)], colors: Colors) -> Job {
 }
 
 fn compute_outcome(s: &Session, cmds: &[(String, Value)], colors: Colors) -> WorkerResult {
+    // Save As Mesh writes a file: the view shows where its bodies lie in it, and nothing is run.
+    if let [(command, params)] = cmds
+        && command == "file.save_mesh"
+    {
+        return compute_oriented(s, params, colors);
+    }
     if cmds.iter().any(|(command, params)| {
         matches!(
             command.as_str(),
@@ -2278,6 +2284,31 @@ fn compute_mirror_copies(s: &Session, p: &Value, colors: Colors) -> WorkerResult
     };
     b.bounds = state_bounds(&preview.after);
     WorkerResult::settled(Ok(b))
+}
+
+/// The bodies Save As Mesh writes, turned and mirrored as `orient` says, as see-through ghosts
+/// beside the design as it is (#22654). Nothing to see where the file has them as they lie.
+fn compute_oriented(s: &Session, p: &Value, c: Colors) -> WorkerResult {
+    let mut sc = GpuScene::default();
+    if p.get("orient").is_none() {
+        return WorkerResult::settled(Ok(preview_scene(sc)));
+    }
+    let bodies = match s.oriented_bodies(p) {
+        Ok(bodies) => bodies,
+        Err(e) => return WorkerResult::err(e),
+    };
+    let fill = sc.color(c.mirrored);
+    let edge = sc.color([c.mirrored[0], c.mirrored[1], c.mirrored[2], 255]);
+    let mut bounds = Aabb3::EMPTY;
+    for b in &bodies {
+        let m = match b.try_mesh() {
+            Ok(mesh) => mesh,
+            Err(e) => return WorkerResult::settled(Ok(failed_mesh(b, &e))),
+        };
+        ghost_mesh(&mut sc, &m, fill, edge, |_| true);
+        bounds = bounds.union(&b.mesh_bounds());
+    }
+    WorkerResult::settled(Ok(Built { bounds, ..preview_scene(sc) }))
 }
 
 /// A failed edit leaves the original bodies and their pick targets in the view.

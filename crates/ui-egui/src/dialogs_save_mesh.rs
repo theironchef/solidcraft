@@ -38,6 +38,8 @@ use crate::dialogs::Kind;
 use crate::selection::BODIES;
 use crate::selection::{PLANAR_FACES, SelInput};
 use solidcraft_engine::Sel;
+use solidcraft_engine::doc::expr::Kind as ValueKind;
+use solidcraft_ui_intent::form::Quantity;
 
 /// The formats, as shown and as `file.save_mesh` names them.
 /// (label, `format` parameter, file extension).
@@ -53,6 +55,19 @@ const QUALITIES: [(&str, &str); 3] = [("Standard", "standard"), ("Fine", "fine")
 /// Shaped is the command's default; compact meshes a flat face from its boundary alone, so a
 /// solid converted from a mesh saves with the triangles it came from, not ten times as many.
 const FLAT_FACES: [(&str, &str); 2] = [("ui.save_mesh.flat_faces_shaped", "shaped"), ("ui.save_mesh.flat_faces_compact", "compact")];
+/// The side of the design that goes on the bed: the label's message id and `orient`'s `down`.
+const BED_SIDES: [(&str, &str); 6] = [
+    ("ui.save_mesh.bed_bottom", "bottom"),
+    ("ui.save_mesh.bed_top", "top"),
+    ("ui.save_mesh.bed_front", "front"),
+    ("ui.save_mesh.bed_back", "back"),
+    ("ui.save_mesh.bed_left", "left"),
+    ("ui.save_mesh.bed_right", "right"),
+];
+/// The plane the file is mirrored in: the label's message id and `orient`'s `mirror` (none for the
+/// first).
+const MIRRORS: [(&str, &str); 4] =
+    [("ui.save_mesh.mirror_none", ""), ("ui.save_mesh.mirror_xy", "xy"), ("ui.save_mesh.mirror_yz", "yz"), ("ui.save_mesh.mirror_xz", "xz")];
 /// Edge of a slicer's icon in the list.
 /// Most programs the user can keep in the list.
 const MAX_CUSTOM: usize = 24;
@@ -67,6 +82,9 @@ pub struct SaveMesh {
     pub(crate) quality: usize,
     /// Index into [`FLAT_FACES`] (Save As Mesh; Send to Slicer has no such row).
     pub(crate) flat_faces: usize,
+    /// Save As Mesh: how the file is turned and mirrored (#22654). Never remembered: it is about
+    /// one part.
+    pub(crate) turned: Turned,
     /// The chosen slicer: an installed one's id, or the path of one the user added.
     pub(crate) slicer: String,
     /// Send to Slicer: the format to send, as `file.send_to_slicer` names it. Empty until a slicer
@@ -86,6 +104,66 @@ pub struct SaveMesh {
     separate: bool,
     /// Send to App: what the dialog holds beyond Send to Slicer.
     app: AppMode,
+}
+
+/// Save As Mesh's "Turn or mirror in the file" and the rows it opens.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Turned {
+    pub(crate) on: bool,
+    /// Index into [`BED_SIDES`].
+    pub(crate) side: usize,
+    /// The angles about X, Y and Z, as typed.
+    pub(crate) angles: [String; 3],
+    /// Index into [`MIRRORS`].
+    pub(crate) mirror: usize,
+}
+
+impl Default for Turned {
+    fn default() -> Self {
+        Turned { on: false, side: 0, angles: std::array::from_fn(|_| "0 deg".into()), mirror: 0 }
+    }
+}
+
+impl Turned {
+    /// The rows; true when Enter was pressed in a field.
+    fn rows(&mut self, host: &mut impl ToolBody) -> bool {
+        host.show([Field::toggle("sm_turn", tr!("ui.save_mesh.turn"), &mut self.on).with_help(tr!("ui.save_mesh.turn_tip"))]);
+        if !self.on {
+            return false;
+        }
+        let (sides, mirrors) = (BED_SIDES.map(|s| s.0), MIRRORS.map(|m| m.0));
+        let [x, y, z] = &mut self.angles;
+        host.show([
+            Field::choice("sm_mirror", "ui.save_mesh.mirror", &mut self.mirror, &mirrors),
+            Field::choice("sm_bed_side", "ui.save_mesh.bed_side", &mut self.side, &sides),
+            Field::expr("sm_turn_x", "X Angle", x, "").with_quantity(Quantity::Angle),
+            Field::expr("sm_turn_y", "Y Angle", y, "").with_quantity(Quantity::Angle),
+            Field::expr("sm_turn_z", "Z Angle", z, "").with_quantity(Quantity::Angle),
+        ])
+    }
+
+    /// `file.save_mesh`'s `orient`; `None` when the rows are closed or nothing is asked for.
+    fn orient(&self, app: &SolveApp) -> Result<Option<Value>, String> {
+        if !self.on {
+            return Ok(None);
+        }
+        let mut orient = serde_json::Map::new();
+        if let Some((_, plane)) = MIRRORS.get(self.mirror).filter(|_| self.mirror > 0) {
+            orient.insert("mirror".into(), json!(plane));
+        }
+        if let Some((_, side)) = BED_SIDES.get(self.side).filter(|_| self.side > 0) {
+            orient.insert("down".into(), json!(side));
+        }
+        let [x, y, z] = &self.angles;
+        let angle = |label: &str, text: &str| {
+            crate::sketch_modify_ui::value(app, text, ValueKind::Angle, solidcraft_ui_text::tr_label(label)).map(f64::to_degrees)
+        };
+        let angles = [angle("X Angle", x)?, angle("Y Angle", y)?, angle("Z Angle", z)?];
+        if angles != [0.0; 3] {
+            orient.insert("rotate".into(), json!(angles));
+        }
+        Ok((!orient.is_empty()).then_some(Value::Object(orient)))
+    }
 }
 
 /// The formats an app can take, as shown and as `file.send_to_app` names them.
@@ -137,6 +215,11 @@ impl SaveMesh {
     /// Send to Slicer (or Open with EasyPrint), not Save As Mesh.
     pub(crate) fn sends(&self) -> bool {
         self.open
+    }
+
+    /// Whether the view shows how the file is turned and mirrored.
+    pub(crate) fn previews(&self) -> bool {
+        self.turned.on && !self.open
     }
 
     /// The chosen format, as `file.save_mesh` names it (`stl`, `3mf`, `3mf-tagged`).
@@ -303,6 +386,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
         format,
         quality,
         flat_faces,
+        turned: Turned::default(),
         open,
         slicer,
         send_format: String::new(),
@@ -733,7 +817,7 @@ pub fn rows(app: &mut SolveApp, host: &mut impl ToolBody, k: &mut SaveMesh, inpu
         if !quality_locked {
             k.quality = quality;
         }
-        return false;
+        return k.turned.rows(host);
     }
     if k.app.on {
         app_rows(app, host, k);
@@ -886,7 +970,13 @@ pub fn commands_in(app: &SolveApp, k: &SaveMesh, inputs: &[SelInput]) -> Result<
         &crate::open_meshing::session_world(&app.session),
         crate::selection::items(inputs, 0),
     );
-    commands_for_names(k, names)
+    let mut commands = commands_for_names(k, names)?;
+    if let Some((_, p)) = commands.first_mut().filter(|_| !k.open)
+        && let Some(orient) = k.turned.orient(app)?
+    {
+        p["orient"] = orient;
+    }
+    Ok(commands)
 }
 
 fn commands_for_names(k: &SaveMesh, names: Vec<String>) -> Result<Vec<(String, Value)>, String> {
@@ -1466,6 +1556,52 @@ pub(crate) mod tests {
         assert_eq!(h.app.preferences.save_mesh_flat_faces, "compact");
         let Some((Kind::SaveMesh(again), _)) = start(&h.app, "file.save_mesh") else { panic!("Save As Mesh did not open") };
         assert_eq!(again.flat_faces, 1);
+    }
+
+    #[test]
+    fn save_as_mesh_turns_and_mirrors_the_file_and_shows_it_in_the_view() {
+        use solidcraft_engine::geom::prelude::*;
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.box", json!({"length": 20, "width": 10, "height": 5, "corner": [0, 0, 0], "body_name": "Base"})).unwrap();
+        h.app.start("file.save_mesh");
+        let turn = |h: &mut crate::scenario::Harness, change: &dyn Fn(&mut Turned)| {
+            let dialog = h.app.dialog.as_mut().expect("Save As Mesh");
+            let Kind::SaveMesh(k) = &mut dialog.kind else { panic!("Save As Mesh") };
+            change(&mut k.turned);
+            h.settle();
+            let began = std::time::Instant::now();
+            while h.app.preview.busy && began.elapsed().as_secs() < 120 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                h.frame();
+            }
+            let dialog = h.app.dialog.as_ref().expect("Save As Mesh");
+            let Kind::SaveMesh(k) = &dialog.kind else { panic!("Save As Mesh") };
+            commands_in(&h.app, k, &dialog.inputs).map(|mut c| c.remove(0).1)
+        };
+        // Closed, and open with nothing asked for: the file is as it was, and nothing is shown.
+        for on in [false, true] {
+            let params = turn(&mut h, &|t| t.on = on).unwrap();
+            assert_eq!(params.get("orient"), None);
+            assert!(h.app.preview.bounds.is_empty(), "{:?}", h.app.preview.bounds);
+        }
+        // The top down and a quarter turn about Z: X from 0 to 10, Y from 0 to 20, Z from -5 to 0.
+        let params = turn(&mut h, &|t| {
+            t.side = 1;
+            t.angles[2] = "45 deg * 2".into();
+        })
+        .unwrap();
+        assert_eq!(params["orient"], json!({"down": "top", "rotate": [0.0, 0.0, 90.0]}));
+        let shown = h.app.preview.bounds;
+        assert!(shown.min.dist(cad_values::Vec3::new(0., 0., -5.)) < 1e-6 && shown.max.dist(cad_values::Vec3::new(10., 20., 0.)) < 1e-6, "{shown:?}");
+        let params = turn(&mut h, &|t| *t = Turned { on: true, mirror: 2, ..Turned::default() }).unwrap();
+        assert_eq!(params["orient"], json!({"mirror": "yz"}));
+        assert!(h.app.preview.bounds.max.x.abs() < 1e-6, "{:?}", h.app.preview.bounds);
+        // An angle that can't be read is said, and the design has not changed.
+        assert!(turn(&mut h, &|t| t.angles[0] = "north".into()).is_err());
+        assert_eq!(h.app.session.doc.features.len(), 1);
+        // The next window starts without a turn: it was about that one part.
+        let Some((Kind::SaveMesh(next), _)) = start(&h.app, "file.save_mesh") else { panic!("Save As Mesh") };
+        assert_eq!(next.turned, Turned::default());
     }
 
     #[test]
@@ -2261,6 +2397,7 @@ pub(crate) mod tests {
             separate: true,
             app: AppMode::default(),
             flat_faces: 0,
+            turned: Turned::default(),
         };
         let mut input = SelInput::new("Bodies", BODIES, true);
         input.items = vec![Sel::Body { name: "Housing".into() }, Sel::Body { name: "Lid".into() }];
@@ -2277,6 +2414,7 @@ pub(crate) mod tests {
             format: 1,
             quality: 0,
             flat_faces: 0,
+            turned: Turned::default(),
             open: true,
             slicer: "prusa".into(),
             send_format: "3mf".into(),
@@ -2328,6 +2466,7 @@ pub(crate) mod tests {
             format: 1,
             quality: 0,
             flat_faces: 0,
+            turned: Turned::default(),
             open: true,
             slicer: slicer.into(),
             send_format: String::new(),
@@ -2432,6 +2571,7 @@ pub(crate) mod tests {
             format: 0,
             quality: 2,
             flat_faces: 0,
+            turned: Turned::default(),
             open: true,
             slicer: "prusa".into(),
             send_format: String::new(),
@@ -2469,6 +2609,7 @@ pub(crate) mod tests {
             format: 0,
             quality: 0,
             flat_faces: 0,
+            turned: Turned::default(),
             open: false,
             slicer: String::new(),
             send_format: String::new(),
@@ -2655,6 +2796,7 @@ pub(crate) mod tests {
                 format: 0,
                 quality: 0,
                 flat_faces: 0,
+                turned: Turned::default(),
                 open: false,
                 slicer: String::new(),
                 send_format: String::new(),
@@ -2748,6 +2890,7 @@ pub(crate) mod tests {
             format: 0,
             quality: 0,
             flat_faces: 0,
+            turned: Turned::default(),
             open: true,
             slicer: slicer.into(),
             send_format: String::new(),

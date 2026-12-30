@@ -89,6 +89,12 @@ pub struct SaveMeshKeys {
     /// this says. Default: false.
     #[serde(default)]
     pub lay_on_print_faces: Option<bool>,
+    /// Write the bodies turned and mirrored, all together about the origin, after
+    /// `lay_on_print_faces`: another side down on the bed, turned by angles, or the other hand of
+    /// a part. Refused with `slicer`.
+    /// Default: as they lie.
+    #[serde(default, deserialize_with = "super::orient::key")]
+    pub orient: Option<super::orient::Orient>,
 }
 
 /// Leaves out the keys the handler never reads for this call: `ascii` unless `format` is `stl`,

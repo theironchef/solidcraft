@@ -2851,6 +2851,7 @@ impl Dialog {
             Kind::Surface(_) => return true,
             Kind::SketchModify(k) => return k.previews(),
             Kind::Plastic(k) => return k.previews(),
+            Kind::SaveMesh(k) => return k.previews(),
             // Browser gear previews use the compute worker, including twisted teeth.
             Kind::Gear(_) => return true,
             Kind::Frame(_)

@@ -317,6 +317,15 @@ panel, and under **Export** in the right-click menu of a body) open the same dia
 the selected bodies as STL, 3MF or 3MF with face tags (below) to a file you name, and you can change
 the format there.
 
+**Turn or mirror in the file** in that dialog writes the bodies another way round than the design
+has them: **Mirror in** a plane for the other hand of a part, **Side on the bed** for the side that
+points down, and an angle about each of X, Y and Z. They apply in that order, all bodies together
+about the design's origin, and the view shows the result see-through before you save. The design
+and its timeline stay as they are, and the next save starts without a turn. Scripts give
+`file.save_mesh`, `file.export_stl`, `file.export_3mf` or `file.export` an `orient`, such as
+`{"mirror": "yz", "down": "front", "rotate": [0, 0, 45]}`; with `lay_on_print_faces` the bodies are
+laid on their print faces first.
+
 If a body cannot be meshed, STL, OBJ and 3MF exports still write the other bodies. The toast
 names each body that was left out and stays until you dismiss it, and the command's reply lists
 them in `skipped`, with the reason for each in `warnings`. If no body can be meshed, the export

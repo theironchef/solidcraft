@@ -413,6 +413,34 @@ pub fn rotation(point: [f64; 3], axis: [f64; 3], angle: f64) -> Result<Matrix, T
     ))
 }
 
+/// The turn by `degrees` right-handed about the X axis, then about the Y axis, then about the Z
+/// axis, all through the origin. A whole number of quarter turns is exact: its entries are 0, 1
+/// and -1. `None` for an angle that is not finite.
+#[must_use]
+pub fn turned_about_axes(degrees: [f64; 3]) -> Option<Matrix> {
+    if !finite3(degrees) {
+        return None;
+    }
+    let [(sx, cx), (sy, cy), (sz, cz)] = degrees.map(|angle| {
+        let angle = angle % 360.0;
+        let quarters = angle / 90.0;
+        if quarters.fract() != 0.0 {
+            return crate::det::sin_cos(angle.to_radians());
+        }
+        match quarters.rem_euclid(4.0) {
+            q if q == 1.0 => (1.0, 0.0),
+            q if q == 2.0 => (0.0, -1.0),
+            q if q == 3.0 => (-1.0, 0.0),
+            _ => (0.0, 1.0),
+        }
+    });
+    let still = [0.0; 3];
+    let x = from_axes([[1.0, 0.0, 0.0], [0.0, cx, sx], [0.0, -sx, cx]], still);
+    let y = from_axes([[cy, 0.0, -sy], [0.0, 1.0, 0.0], [sy, 0.0, cy]], still);
+    let z = from_axes([[cz, sz, 0.0], [-sz, cz, 0.0], [0.0, 0.0, 1.0]], still);
+    Some(concat(&concat(&x, &y), &z))
+}
+
 /// What [`frame_axes`] refuses: taking the unit `v`'s part along the unit `d` out leaves a
 /// remainder of length `sin` of the angle between them, but for rounding; a remainder this short
 /// is `v` along `d`.
@@ -633,6 +661,40 @@ mod tests {
     /// (1, 0, 0) and (cos 30°, sin 30°, 0) are 30° apart, also with either turned round or longer. A
     /// line along the one is 60° from the plane whose normal is the other. A millionth of a degree
     /// from the X axis reads a millionth of a degree, where an arc cosine would lose it.
+    #[test]
+    fn turns_about_the_axes_go_x_then_y_then_z_and_quarter_turns_are_exact() {
+        // A quarter turn about X takes Y to Z and Z to -Y; one about Y then takes that Z to X.
+        let quarter = turned_about_axes([90.0, 0.0, 0.0]).unwrap();
+        assert_eq!(apply_point(&quarter, [1.0, 2.0, 3.0]), [1.0, -3.0, 2.0]);
+        let two = turned_about_axes([90.0, 90.0, 0.0]).unwrap();
+        assert_eq!(apply_point(&two, [0.0, 1.0, 0.0]), [1.0, 0.0, 0.0]);
+        for (degrees, same) in [
+            ([-90.0, 0.0, 0.0], [270.0, 0.0, 0.0]),
+            ([0.0, 540.0, -360.0], [0.0, 180.0, 0.0]),
+        ] {
+            assert_eq!(turned_about_axes(degrees), turned_about_axes(same));
+        }
+        // Other angles are the turns by `rotation`, one after the other.
+        let mut expected = IDENTITY;
+        for (axis, angle) in [
+            ([1.0, 0.0, 0.0], 20.0_f64),
+            ([0.0, 1.0, 0.0], -35.0),
+            ([0.0, 0.0, 1.0], 130.0),
+        ] {
+            expected = concat(
+                &expected,
+                &rotation([0.0; 3], axis, angle.to_radians()).unwrap(),
+            );
+        }
+        let turn = turned_about_axes([20.0, -35.0, 130.0]).unwrap();
+        for (a, b) in turn.iter().flatten().zip(expected.iter().flatten()) {
+            assert!((a - b).abs() < 1e-15, "{turn:?} {expected:?}");
+        }
+        assert!((linear_determinant(&turn) - 1.0).abs() < 1e-15);
+        assert_eq!(turned_about_axes([0.0, f64::NAN, 0.0]), None);
+        assert_eq!(turned_about_axes([f64::INFINITY, 0.0, 0.0]), None);
+    }
+
     #[test]
     fn lines_and_planes_are_at_an_angle_of_0_to_90_degrees_whichever_way_they_are_given() {
         let near =

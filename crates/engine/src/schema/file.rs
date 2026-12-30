@@ -406,6 +406,11 @@ pub struct ExportStlParams {
     /// as it lies in the design.
     #[serde(default)]
     pub lay_on_print_faces: Option<bool>,
+    /// Write the bodies turned and mirrored, all together about the origin, after
+    /// `lay_on_print_faces`: another side down on the bed, turned by angles, or the other hand of
+    /// a part. Default: as they lie.
+    #[serde(default, deserialize_with = "super::orient::key")]
+    pub orient: Option<super::orient::Orient>,
     /// True writes ASCII STL instead of binary. Default: false.
     #[serde(default)]
     pub ascii: Option<bool>,
@@ -465,6 +470,11 @@ pub struct Export3mfParams {
     /// its shape. Default: false.
     #[serde(default)]
     pub lay_on_print_faces: Option<bool>,
+    /// Write the bodies turned and mirrored, all together about the origin, after
+    /// `lay_on_print_faces`: another side down on the bed, turned by angles, or the other hand of
+    /// a part. Default: as they lie.
+    #[serde(default, deserialize_with = "super::orient::key")]
+    pub orient: Option<super::orient::Orient>,
 }
 
 /// Export the whole assembly as a robot description (URDF), with an STL mesh for each link
@@ -796,6 +806,11 @@ pub struct ExportParams {
     /// `file.export_stl` has it; refused for the other formats. Default: false. Not read for URDF.
     #[serde(default)]
     pub lay_on_print_faces: Option<bool>,
+    /// STL and 3MF only: write the bodies turned and mirrored, all together about the origin, after
+    /// `lay_on_print_faces`: another side down on the bed, turned by angles, or the other hand of
+    /// a part; refused for the other formats. Default: as they lie.
+    #[serde(default)]
+    pub orient: Option<super::orient::Orient>,
     /// STL, 3MF and OBJ only: how the faces on a plane are meshed, shaped (as every curved
     /// face) or compact (from the face's boundary alone; a box is 12 triangles); refused for the
     /// other formats. Default: shaped.
@@ -1139,6 +1154,7 @@ impl<'de> Deserialize<'de> for ExportParams {
             velocity: None,
             images: None,
             lay_on_print_faces: None,
+            orient: None,
             flat_faces: None,
             curved_faces: None,
             hierarchy: None,
@@ -1374,6 +1390,7 @@ impl<'de> Deserialize<'de> for ExportParams {
             Some(Value::Bool(true)) => return Err(refuse("`lay_on_print_faces` is for STL and 3MF: other formats are not printed")),
             Some(_) => return Err(refuse("`lay_on_print_faces` must be true or false")),
         };
+        out.orient = super::orient::read(m.get("orient"), format.takes("orient")).map_err(refuse::<D::Error>)?;
         out.flat_faces = match m.get("flat_faces") {
             None | Some(Value::Null) => None,
             Some(Value::String(v)) if v == "shaped" => Some(FlatFacesParam::Shaped),

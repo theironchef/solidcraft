@@ -26,7 +26,7 @@ fn with_box(level: ParamCheck) -> Session {
 fn schemas_and_the_key_check_agree() {
     assert_keys(
         input_schema_for::<SaveMeshParams>(),
-        &["ascii", "bodies", "curved_faces", "flat_faces", "format", "lay_on_print_faces", "objects", "path", "quality", "single_instance", "slicer"],
+        &["ascii", "bodies", "curved_faces", "flat_faces", "format", "lay_on_print_faces", "objects", "orient", "path", "quality", "single_instance", "slicer"],
     );
     // `path` is the key the handler refuses when it is left out: required in the schema, optional in the type.
     let schema = input_schema_for::<SaveMeshParams>();
@@ -81,6 +81,11 @@ fn strict_keeps_todays_errors() {
         json!({"lay_on_print_faces": "yes"}),
         json!({"lay_on_print_faces": 1}),
         json!({"format": "3mf", "lay_on_print_faces": {}}),
+        json!({"orient": "top"}),
+        json!({"orient": {"down": "up"}}),
+        json!({"orient": {"rotate": [90, 0]}}),
+        json!({"orient": {"turn": [90, 0, 0]}}),
+        json!({"orient": ["xy", "top", [0, 0, 0]]}),
     ] {
         cases.push(("file.save_mesh", p(extra)));
     }

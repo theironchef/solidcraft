@@ -12,6 +12,7 @@ use solidcraft_io::Format;
 
 use super::easyprint::{Exported, export_bodies_as};
 use super::export_laid_to;
+use super::orient::Placing;
 use crate::apps;
 use crate::params::bad;
 use crate::schema::save_mesh::SlicerDelivery;
@@ -102,7 +103,7 @@ pub(super) fn send(s: &mut Session, r: Send<'_>) -> Result<Value> {
         return Err(bad(r.cmd, format!("{} does not take {}", target.name, format_name(r.format))));
     }
     let mut out = match r.dest {
-        Dest::Path(path) => export_laid_to(s, path, r.format, &r.bodies, &r.parts, r.quality)?,
+        Dest::Path(path) => export_laid_to(s, path, r.format, &r.bodies, &r.parts, r.quality, &Placing::default())?,
         Dest::Folder => write_in_folder(s, &r)?,
     };
     let path = out.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
