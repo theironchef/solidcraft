@@ -617,11 +617,12 @@ impl CurveLine {
             ));
         }
         let kept = line.stations(count.max(self.count), 0.0, false)?;
-        let moved = pair_with(&kept, &self.line, None)?;
+        let (start, backwards) = pair_with(&kept, &self.line, None)?;
+        let moved = self.line.stations(kept.len(), start, backwards)?;
         let towards: Vec<Vec3> = kept.iter().zip(&moved).map(|(k, m)| m.p - k.p).collect();
         let r = body.record();
         let back = if line.closed { Leave::Each(&towards) } else { Leave::Along(leave * -1.0) };
-        let kept_frames = frames_on(r, &vec![face; chain.len()], &free_runs(r, face, chain), &kept, &line, back)?;
+        let kept_frames = frames_on(r, &free_sides(r, face, chain), &kept, &line, back, &[])?;
         let stations = moved
             .iter()
             .zip(&towards)
