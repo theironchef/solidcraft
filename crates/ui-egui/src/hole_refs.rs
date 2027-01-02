@@ -3,7 +3,8 @@
 //! centre's distance from it (Distance 1 and 2). Picking an edge measures its distance from where
 //! the hole is; typing a distance (in the dialog or in its box on the canvas) moves the hole
 //! there; moving the hole by a pick or its marker with one edge picked keeps its distance and goes
-//! along the edge, with two edges it goes anywhere and both distances follow (#6818). The canvas
+//! along the edge, with two edges it goes anywhere and both distances follow (#6818). With one edge,
+//! Center on Edge puts the hole opposite the edge's middle until it is moved (#17612). The canvas
 //! shows each distance as a dimension from its edge to the hole's centre. OK sends the
 //! edges and distances as `solid.hole`'s `references`, so the hole follows its edges when the
 //! part changes; Edit Feature picks the edges again where they are now. A Cylinder takes the same
@@ -53,6 +54,9 @@ pub struct Refs {
     seen: Option<Seen>,
     frame: Option<Framed>,
     focus: Option<usize>,
+    /// Center on Edge (#17612): the hole goes opposite the middle of its reference edge. Read only
+    /// while one straight edge is picked ([`centred`]).
+    pub centred: bool,
     /// With a circle or arc as Reference 1 (#18047): the place's offset from its centre, X and Y.
     pub offset: [String; 2],
     /// The model-space text each offset was measured or saved as, while its field still shows
@@ -61,6 +65,9 @@ pub struct Refs {
     offset_shown: [Option<String>; 2],
     circled: Option<Circled>,
     seen_circle: Option<SeenCircle>,
+    /// The saved reference edges that were not found when the window opened: OK saves the hole
+    /// without them, unless they are picked again.
+    lost: [bool; 2],
 }
 
 /// The circle frame found for Reference 1 (none when it is not a circle), and what it was found
@@ -115,6 +122,7 @@ struct Seen {
     place: Vec3,
     edges: [Option<Vec3>; 2],
     distance: [String; 2],
+    centred: bool,
 }
 
 /// The face's frame (with the reference inputs its lines are for) and what it was found for: the
@@ -460,9 +468,14 @@ pub(crate) fn drag_to(s: &Session, d: &mut Dialog, i: usize, near: Vec3) -> Resu
     set_place(d, to);
     // In step already: the place moved by its distances, so there is nothing to measure again.
     let edges = edges(d);
-    if let Some(sn) = refs_mut(d).and_then(|r| r.seen.as_mut()) {
-        sn.place = to;
-        sn.edges = edges;
+    if let Some(refs) = refs_mut(d) {
+        // Moved along the edge, the hole is no longer opposite its middle.
+        refs.centred = false;
+        if let Some(sn) = refs.seen.as_mut() {
+            sn.place = to;
+            sn.edges = edges;
+            sn.centred = false;
+        }
     }
     d.error = None;
     Ok(())
@@ -497,15 +510,9 @@ pub(crate) fn sync(s: &Session, d: &mut Dialog, decimals: u8) {
     if let Some((f, picked)) = &framed {
         let same = refs.seen.as_ref().filter(|sn| sn.place == at && sn.edges == edges);
         match same {
-            // Typed: the hole goes to the distances.
-            Some(sn) if sn.distance != refs.distance => {
-                let values: Option<Vec<f64>> =
-                    picked.iter().map(|k| model_text(refs, *k).and_then(|e| s.doc.eval(e, ValueKind::Length).ok())).collect();
-                if let Some(c) =
-                    values.and_then(|v| f.place(at, &v).ok()).filter(|c| on_reference_face(&crate::open_meshing::session_world(s), f, *c))
-                {
-                    to = c;
-                }
+            // Typed, or centred on the edge just now: the hole goes to the distances.
+            Some(sn) if sn.distance != refs.distance || (refs.centred && !sn.centred) => {
+                to = placed(s, refs, f, picked, at).unwrap_or(at);
             }
             Some(_) => {}
             // A new place, or a new edge: measured from where the hole is.
@@ -528,13 +535,30 @@ pub(crate) fn sync(s: &Session, d: &mut Dialog, decimals: u8) {
                         refs.focus = Some(*k);
                     }
                 }
+                if refs.centred {
+                    to = placed(s, refs, f, picked, at).unwrap_or(at);
+                }
             }
         }
     }
-    refs.seen = Some(Seen { place: to, edges, distance: refs.distance.clone() });
+    refs.seen = Some(Seen { place: to, edges, distance: refs.distance.clone(), centred: refs.centred });
     if to != at {
         set_place(d, to);
     }
+}
+
+/// Where the distances of the edges `picked` put a hole at `at`, with Center on Edge as it stands:
+/// none when a distance does not evaluate or puts it off the face.
+fn placed(s: &Session, refs: &Refs, f: &ReferenceFrame, picked: &[usize], at: Vec3) -> Option<Vec3> {
+    let values: Option<Vec<f64>> = picked.iter().map(|k| model_text(refs, *k).and_then(|e| s.doc.eval(e, ValueKind::Length).ok())).collect();
+    let near = f.start(at, refs.centred && picked.len() == 1).ok()?;
+    f.place(near, &values?).ok().filter(|c| on_reference_face(&crate::open_meshing::session_world(s), f, *c))
+}
+
+/// Whether the hole goes opposite the middle of its reference edge: Center on Edge is on and one
+/// edge is picked.
+fn centred(d: &Dialog) -> bool {
+    refs(d).is_some_and(|r| r.centred) && edges(d).iter().flatten().count() == 1
 }
 
 /// The Single hole's (or the Cylinder's) selection rows, each reference edge with its distance on
@@ -542,6 +566,7 @@ pub(crate) fn sync(s: &Session, d: &mut Dialog, decimals: u8) {
 pub(crate) fn input_rows(d: &mut Dialog, host: &mut impl crate::dialogs::tool_body::ToolBody, s: &Session, decimals: u8) -> bool {
     let mut enter = false;
     let on_circle = circle(s, d).is_some();
+    let lost = lost_note(d);
     for i in 0..d.inputs.len() {
         // A circle is the only reference: no Reference 2 beside it.
         if on_circle && d.inputs.get(i).is_some_and(|inp| inp.label == REFERENCES[1]) {
@@ -580,6 +605,14 @@ pub(crate) fn input_rows(d: &mut Dialog, host: &mut impl crate::dialogs::tool_bo
             // keyboard here, as its box would.
             focus = refs.focus == Some(k);
         }
+        // One edge leaves the place along it open: Center on Edge settles it.
+        if edges(d).iter().flatten().count() == 1
+            && let Some(refs) = refs_mut(d)
+        {
+            enter |= host.show([crate::tool_form::Field::toggle("center_on_edge", tr!("dialog.center_on_edge"), &mut refs.centred)
+                .with_help(tr!("dialog.center_on_edge_tip"))
+                .target("dialog:Center on Edge")]);
+        }
         if focus
             && host.focus_last_value_if_no_canvas_boxes(d)
             && let Some(refs) = refs_mut(d)
@@ -587,8 +620,25 @@ pub(crate) fn input_rows(d: &mut Dialog, host: &mut impl crate::dialogs::tool_bo
             refs.focus = None;
         }
     }
+    if let Some(lost) = lost {
+        host.note([crate::tool_form::Field::warning("lost_references", &lost).target("dialog:lost_references")]);
+    }
     sync(s, d, decimals);
     enter
+}
+
+/// Which saved reference edges of the hole were not found and are not picked again, and what OK
+/// does then: it saves the hole where it is, without them.
+fn lost_note(d: &Dialog) -> Option<String> {
+    // Edit Holes on a folder has no reference rows, and a circle as Reference 1 is the only one.
+    if !matches!(d.kind, Kind::Hole { .. }) || !takes(d) || crate::hole_folder::active(d) || circled(d) {
+        return None;
+    }
+    let refs = refs(d)?;
+    let names = [tr!("ui.reference_1"), tr!("ui.reference_2")];
+    let picked = edges(d);
+    let lost: Vec<&str> = (0..names.len()).filter(|k| refs.lost[*k] && picked[*k].is_none()).map(|k| names[k]).collect();
+    (!lost.is_empty()).then(|| tr!("hole.references_not_found", edges = &lost.join(", ")))
 }
 
 /// The `references` OK sends: each picked edge (a point on it) with its distance.
@@ -607,14 +657,26 @@ pub(crate) fn params(d: &Dialog) -> Vec<Value> {
             // An edge with no distance (a circular edge has no line to measure from) places
             // nothing; sending its empty box would make the command refuse the whole hole.
             let distance = model_text(refs, k).filter(|t| !t.trim().is_empty())?;
-            e.map(|p| json!({"edge": [p.x, p.y, p.z], "distance": distance.trim()}))
+            e.map(|p| match centred(d) {
+                true => json!({"edge": [p.x, p.y, p.z], "distance": distance.trim(), "centred": true}),
+                false => json!({"edge": [p.x, p.y, p.z], "distance": distance.trim()}),
+            })
         })
         .collect()
 }
 
 /// Editing a hole (or a cylinder) with reference edges: the edges picked again where they are
-/// now, their distances, and the place where those distances put it now.
-pub(crate) fn restore(s: &Session, d: &mut Dialog, references: &[HoleReference], names: &[String], decimals: u8) {
+/// now, their distances, and the place where those distances put it now. `frame` takes the saved
+/// points of the edges to where the dialog has its place.
+pub(crate) fn restore(
+    s: &Session,
+    d: &mut Dialog,
+    frame: &solidcraft_engine::doc::Mat,
+    references: &[HoleReference],
+    names: &[String],
+    decimals: u8,
+) {
+    use solidcraft_engine::doc::apply_point;
     if references.is_empty() {
         return;
     }
@@ -622,11 +684,12 @@ pub(crate) fn restore(s: &Session, d: &mut Dialog, references: &[HoleReference],
     if let [r] = references
         && let Some(o) = &r.circle
     {
-        restore_circle(s, d, r.edge.0, o, names.first().map(String::as_str), decimals);
+        restore_circle(s, d, frame, r.edge.0, o, names.first().map(String::as_str), decimals);
         return;
     }
     let st = crate::open_meshing::session_world(s);
-    let edges: Vec<(Vec3, Option<&str>)> = references.iter().enumerate().map(|(k, r)| (r.edge.0, names.get(k).map(String::as_str))).collect();
+    let edges: Vec<(Vec3, Option<&str>)> =
+        references.iter().enumerate().map(|(k, r)| (apply_point(frame, r.edge.0), names.get(k).map(String::as_str))).collect();
     let found = direction(s, d, at).and_then(|dir| reference_frame(&st, at, dir, &edges, false).ok());
     let mesh = found.as_ref().and_then(|f| st.body(&f.body)).map(|b| b.mesh());
     for (k, r) in references.iter().enumerate().take(REFERENCES.len()) {
@@ -636,7 +699,10 @@ pub(crate) fn restore(s: &Session, d: &mut Dialog, references: &[HoleReference],
             let point = crate::selection::polyline_mid(m.edges.get(index)?);
             Some(Sel::Edge { body: f.body.clone(), index, point })
         });
-        let sel = sel.or_else(|| nearest_edge(s, at, r.edge.0));
+        let sel = sel.or_else(|| nearest_edge(s, at, apply_point(frame, r.edge.0)));
+        if let Some(lost) = refs_mut(d).and_then(|refs| refs.lost.get_mut(k)) {
+            *lost = sel.is_none();
+        }
         if let (Some(label), Some(sel)) = (REFERENCES.get(k), sel)
             && let Some(inp) = d.inputs.iter_mut().find(|inp| inp.label == *label)
         {
@@ -666,18 +732,17 @@ pub(crate) fn restore(s: &Session, d: &mut Dialog, references: &[HoleReference],
     }
     // The hole where its distances put it now (the part may have changed since it was placed).
     let mut to = at;
-    if let Some(f) = &found
-        && let Some(refs) = refs(d)
-    {
-        let values: Option<Vec<f64>> = (0..f.lines.len()).map(|k| model_text(refs, k).and_then(|e| s.doc.eval(e, ValueKind::Length).ok())).collect();
-        if let Some(c) = values.and_then(|v| f.place(at, &v).ok()).filter(|c| on_reference_face(&st, f, *c)) {
-            to = c;
+    if let Some(refs) = refs_mut(d) {
+        refs.centred = references.iter().any(|r| r.centred);
+        if let Some(f) = &found {
+            let picked: Vec<usize> = (0..f.lines.len()).collect();
+            to = placed(s, refs, f, &picked, at).unwrap_or(at);
         }
     }
     set_place(d, to);
     let edges = self::edges(d);
     if let Some(refs) = refs_mut(d) {
-        refs.seen = Some(Seen { place: to, edges, distance: refs.distance.clone() });
+        refs.seen = Some(Seen { place: to, edges, distance: refs.distance.clone(), centred: refs.centred });
     }
 }
 
@@ -728,9 +793,18 @@ pub(crate) fn base_now(s: &Session, f: &solidcraft_engine::doc::Feature, frame: 
 }
 
 /// Editing a hole (or a cylinder) on a reference circle (#18047): the circle picked again where it
-/// is now, its offsets, and the place where they put it now.
-fn restore_circle(s: &Session, d: &mut Dialog, edge: Vec3, offset: &solidcraft_engine::doc::CircleOffset, name: Option<&str>, decimals: u8) {
+/// is now, its offsets, and the place where they put it now. `frame` as for [`restore`].
+fn restore_circle(
+    s: &Session,
+    d: &mut Dialog,
+    frame: &solidcraft_engine::doc::Mat,
+    edge: Vec3,
+    offset: &solidcraft_engine::doc::CircleOffset,
+    name: Option<&str>,
+    decimals: u8,
+) {
     let Some(at) = place(d) else { return };
+    let edge = solidcraft_engine::doc::apply_point(frame, edge);
     let st = crate::open_meshing::session_world(s);
     let found = direction(s, d, at).and_then(|dir| circle_frame(&st, at, dir, (edge, name), false).ok());
     let sel = found.as_ref().and_then(|c| {
@@ -749,6 +823,7 @@ fn restore_circle(s: &Session, d: &mut Dialog, edge: Vec3, offset: &solidcraft_e
         inp.items = vec![sel];
     }
     let Some(refs) = refs_mut(d) else { return };
+    refs.lost[0] = picked.is_none();
     // A literal offset shows at the document's precision; its exact value stays for the model.
     // An expression stays as written, since rounding it would break its parameters.
     for (k, e) in [&offset.x, &offset.y].into_iter().enumerate() {
@@ -762,7 +837,10 @@ fn restore_circle(s: &Session, d: &mut Dialog, edge: Vec3, offset: &solidcraft_e
             }
         }
     }
-    let to = found.as_ref().and_then(|c| offset_values(s, refs).and_then(|o| c.place(o).ok())).unwrap_or(at);
+    // The offset runs along the component's axes: in a turned one the world's differ, and the hole
+    // stays where it was saved.
+    let turned = [Vec3::X, Vec3::Y, Vec3::Z].iter().any(|a| solidcraft_engine::doc::apply_vector(frame, *a).dist(*a) > 1e-9);
+    let to = found.as_ref().zip(offset_values(s, refs)).filter(|(_, o)| !turned || *o == [0.0, 0.0]).and_then(|(c, o)| c.place(o).ok()).unwrap_or(at);
     if let Some(edge) = picked {
         refs.circled = None;
         refs.seen_circle = Some(SeenCircle { place: to, edge, offset: refs.offset.clone() });

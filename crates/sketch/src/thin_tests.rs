@@ -297,7 +297,7 @@ fn a_closed_curve_with_slight_kinks_makes_one_ring() {
     // and the cut takes as much at one that turns right. An inside wall loses what an outside
     // one gains, and a centred wall gains on one side what it loses on the other.
     let kinks: f64 = turns.iter().map(|a| (a / 2.0).det_tan() - a / 2.0).sum();
-    for (side, t) in [
+    let cases = [
         ("outside", 0.2),
         ("outside", 0.5),
         ("outside", 0.8),
@@ -309,42 +309,61 @@ fn a_closed_curve_with_slight_kinks_makes_one_ring() {
         ("inside", 0.2),
         ("inside", 0.5),
         ("inside", 0.8),
-    ] {
-        let what = format!("{side} {t} mm");
-        let (inside, outside, expected) = match side {
-            // A band along a closed curve that turns once round: its length times the
-            // thickness, plus (outside) or less (inside) a circle of the thickness as radius.
-            "outside" => (0.0, t, length * t + (PI + kinks) * t * t),
-            "inside" => (t, 0.0, length * t - (PI + kinks) * t * t),
-            _ => (t / 2.0, t / 2.0, length * t),
-        };
-        let regions = thin_wall_regions(&eye, inside, outside).unwrap_or_else(|e| panic!("{what}: {e}"));
-        assert_eq!(regions[0].holes.len(), 1, "{what}");
-        // A mitre's corner is the thickness over the cosine of half the turn from the kink.
-        let far = (sharpest / 2.0).det_cos().recip();
-        sound_wall(&regions, &eye, t, 0.0, inside.max(outside) * far, &what);
-        for p in regions[0].outer.polyline(1e-4).iter() {
-            let d = distance(&eye, *p);
-            assert!(d > outside - 1e-3 && d < outside * far + 1e-3, "{what}: the outer side is {d} mm from the curve at {p:?}");
+    ];
+    let eye_ref = &eye;
+    let idx = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8).min(cases.len()).max(1);
+    std::thread::scope(|s| {
+        let refusal = s.spawn(move || {
+            // An inside wall thicker than the eye's tightest bend is still refused.
+            assert!(thin_wall_regions(eye_ref, 1.2, 0.0).is_err());
+        });
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let idx_ref = &idx;
+                s.spawn(move || {
+                    while let Some(&(side, t)) = cases.get(idx_ref.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                        let what = format!("{side} {t} mm");
+                        let (inside, outside, expected) = match side {
+                            // A band along a closed curve that turns once round: its length times the
+                            // thickness, plus (outside) or less (inside) a circle of the thickness as radius.
+                            "outside" => (0.0, t, length * t + (PI + kinks) * t * t),
+                            "inside" => (t, 0.0, length * t - (PI + kinks) * t * t),
+                            _ => (t / 2.0, t / 2.0, length * t),
+                        };
+                        let regions = thin_wall_regions(eye_ref, inside, outside).unwrap_or_else(|e| panic!("{what}: {e}"));
+                        assert_eq!(regions[0].holes.len(), 1, "{what}");
+                        // A mitre's corner is the thickness over the cosine of half the turn from the kink.
+                        let far = (sharpest / 2.0).det_cos().recip();
+                        sound_wall(&regions, eye_ref, t, 0.0, inside.max(outside) * far, &what);
+                        for p in regions[0].outer.polyline(1e-4).iter() {
+                            let d = distance(eye_ref, *p);
+                            assert!(d > outside - 1e-3 && d < outside * far + 1e-3, "{what}: the outer side is {d} mm from the curve at {p:?}");
+                        }
+                        for p in regions[0].holes[0].polyline(1e-4).iter() {
+                            let d = distance(eye_ref, *p);
+                            assert!(d > inside - 1e-3 && d < inside * far + 1e-3, "{what}: the inner side is {d} mm from the curve at {p:?}");
+                        }
+                        // The side that is the curve itself keeps its ten curves.
+                        if outside == 0.0 {
+                            assert_eq!(regions[0].outer.segs.len(), 10, "{what}");
+                        }
+                        if inside == 0.0 {
+                            assert_eq!(regions[0].holes[0].segs.len(), 10, "{what}");
+                        }
+                        // Within the fit's 1e-4 mm along both sides, and 1e-3 mm² for the kinks' neighbours
+                        // being curved, not straight.
+                        let area = regions[0].area();
+                        assert!((area - expected).abs() < 2.0 * length * 1e-4 + 1e-3, "{what}: {area} mm², not {expected}");
+                    }
+                })
+            })
+            .collect();
+        refusal.join().unwrap();
+        for h in handles {
+            h.join().unwrap();
         }
-        for p in regions[0].holes[0].polyline(1e-4).iter() {
-            let d = distance(&eye, *p);
-            assert!(d > inside - 1e-3 && d < inside * far + 1e-3, "{what}: the inner side is {d} mm from the curve at {p:?}");
-        }
-        // The side that is the curve itself keeps its ten curves.
-        if outside == 0.0 {
-            assert_eq!(regions[0].outer.segs.len(), 10, "{what}");
-        }
-        if inside == 0.0 {
-            assert_eq!(regions[0].holes[0].segs.len(), 10, "{what}");
-        }
-        // Within the fit's 1e-4 mm along both sides, and 1e-3 mm² for the kinks' neighbours
-        // being curved, not straight.
-        let area = regions[0].area();
-        assert!((area - expected).abs() < 2.0 * length * 1e-4 + 1e-3, "{what}: {area} mm², not {expected}");
-    }
-    // An inside wall thicker than the eye's tightest bend is still refused.
-    assert!(thin_wall_regions(&eye, 1.2, 0.0).is_err());
+    });
 }
 
 #[test]
@@ -354,22 +373,33 @@ fn a_wall_along_tangent_curves_has_no_corner_pieces() {
     // start.
     let wave = wave();
     let length: f64 = wave.iter().flatten().map(|s| s.length()).sum();
-    for t in [0.8, 1.599981] {
-        let what = format!("{t} mm");
-        let regions = thin_wall_regions(&wave, t / 2.0, t / 2.0).unwrap_or_else(|e| panic!("{what}: {e}"));
-        assert!(regions[0].holes.is_empty(), "{what}");
-        assert_eq!(regions[0].outer.segs.iter().filter(|s| matches!(s, Seg2::Line { .. })).count(), 4, "{what}");
-        // Square ends: the outline is as far from the curve as half the thickness, up to the
-        // ends' corners.
-        sound_wall(&regions, &wave, t, 0.0, t / 2.0, &what);
-        for s in regions[0].outer.segs.iter().filter(|s| !matches!(s, Seg2::Line { .. })) {
-            for p in s.polyline(1e-4) {
-                assert!(distance(&wave, p) > t / 2.0 - 1e-3, "{what}: the wall is thinner at {p:?}");
-            }
+    let wave_ref = &wave;
+    std::thread::scope(|s| {
+        let handles: Vec<_> = [0.8, 1.599981]
+            .into_iter()
+            .map(|t| {
+                s.spawn(move || {
+                    let what = format!("{t} mm");
+                    let regions = thin_wall_regions(wave_ref, t / 2.0, t / 2.0).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    assert!(regions[0].holes.is_empty(), "{what}");
+                    assert_eq!(regions[0].outer.segs.iter().filter(|s| matches!(s, Seg2::Line { .. })).count(), 4, "{what}");
+                    // Square ends: the outline is as far from the curve as half the thickness, up to the
+                    // ends' corners.
+                    sound_wall(&regions, wave_ref, t, 0.0, t / 2.0, &what);
+                    for s in regions[0].outer.segs.iter().filter(|s| !matches!(s, Seg2::Line { .. })) {
+                        for p in s.polyline(1e-4) {
+                            assert!(distance(wave_ref, p) > t / 2.0 - 1e-3, "{what}: the wall is thinner at {p:?}");
+                        }
+                    }
+                    let area = regions[0].area();
+                    assert!((area - length * t).abs() < 2.0 * length * 1e-4, "{what}: {area} mm², not {}", length * t);
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
         }
-        let area = regions[0].area();
-        assert!((area - length * t).abs() < 2.0 * length * 1e-4, "{what}: {area} mm², not {}", length * t);
-    }
+    });
 }
 
 #[test]
@@ -1119,6 +1149,47 @@ fn only_a_closed_chain_alone_is_told_as_a_closed_wall() {
     assert_eq!(plain.len(), marked.len());
     for (a, (b, _)) in plain.iter().zip(&marked) {
         close(a.area(), b.area());
+    }
+}
+
+/// Kept along its chain, a wall's `left` is the chain's left whichever way the chain bends, where
+/// [`thin_wall_regions`] turns the chain to bend left; the thickness, area and shape are the same.
+#[test]
+fn a_wall_along_its_chain_keeps_its_side_when_the_bend_turns() {
+    for y in [12.0, 10.0, 8.0] {
+        let bent = vec![line([0.0, 10.0], [20.0, 10.0]), line([20.0, 10.0], [40.0, y])];
+        let left = crate::thin_wall_regions_along(&bent, 2.0, 0.0).unwrap();
+        let right = crate::thin_wall_regions_along(&bent, 0.0, 2.0).unwrap();
+        assert_eq!((left.len(), right.len()), (1, 1));
+        let (above, below) = (Vec2::new(10.0, 11.0), Vec2::new(10.0, 9.0));
+        assert!(left[0].contains(above) && !left[0].contains(below), "y = {y}");
+        assert!(right[0].contains(below) && !right[0].contains(above), "y = {y}");
+        // Turned to bend left, the inside is above only where the chain bends up.
+        let inside = thin_wall_regions(&bent, 2.0, 0.0).unwrap();
+        assert_eq!(inside[0].contains(above), y >= 10.0, "y = {y}");
+        // Both walls together are the wall 2 to each side.
+        let both: f64 = thin_wall_regions(&bent, 2.0, 2.0).unwrap().iter().map(|r| r.area()).sum();
+        close(left[0].area() + right[0].area(), both);
+    }
+}
+
+/// The two sides of a one-sided spline wall are two walls: the piece on the curve itself counts as
+/// the side without thickness, not as whichever side rounding puts it on.
+#[test]
+fn a_one_sided_spline_walls_two_sides_are_told_apart() {
+    let s = Seg2::Cubic { p0: Vec2::new(0.0, 0.0), p1: Vec2::new(10.0, 8.0), p2: Vec2::new(20.0, -8.0), p3: Vec2::new(30.0, 0.0) };
+    let curves = [vec![s]];
+    for (left, right) in [(1.0, 0.0), (0.0, 1.0)] {
+        let regions = crate::thin_wall_regions_along(&curves, left, right).unwrap();
+        assert_eq!(regions.len(), 1);
+        let owners = crate::offset_owners_along(&curves, &regions[0], left, right);
+        let mut sides = [0, 0];
+        for (seg, owner) in owners.iter().filter(|(seg, _)| !matches!(seg, Seg2::Line { .. })) {
+            let on_curve = distance(&curves, seg.point_at(0.5)) < 1e-3;
+            assert_eq!(*owner, Some((0, (left > right) != on_curve)), "{left} left, {right} right: {seg:?}");
+            sides[usize::from(on_curve)] += 1;
+        }
+        assert!(sides[0] > 0 && sides[1] > 0, "{sides:?}");
     }
 }
 

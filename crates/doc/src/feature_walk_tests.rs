@@ -426,6 +426,29 @@ fn an_edit_faces_displacements_turn_with_its_frame() {
     assert!(pick.iter().zip([6.0, 3.0, 9.0]).all(|(g, w)| (g - w).abs() < 1e-12), "the pick moves with the frame: {pick:?}");
 }
 
+/// The directions a knot edit's face ran in are vectors in its body's frame: moved into a turned
+/// frame, they turn with it as the pick moves, and the frame's shift does not move them.
+#[test]
+fn a_knot_edits_directions_turn_with_its_frame() {
+    let made_on = serde_json::json!({"degree": {"u": 1, "v": 1}, "count": {"u": 2, "v": 2}, "same_sense": true,
+        "knots": {"u": [0.0, 0.0, 1.0, 1.0], "v": [0.0, 0.0, 1.0, 1.0]}, "runs": {"u": [2.0, 0.0, 0.0], "v": [0.0, 0.0, 3.0]}});
+    let insert = serde_json::json!({"type": "surface_insert_knot", "body": "B", "face": [1.0, 2.0, 3.0], "direction": "u", "value": 0.5,
+        "made_on": made_on.clone()});
+    let remove = serde_json::json!({"type": "surface_remove_knots", "body": "B", "face": [1.0, 2.0, 3.0],
+        "knots": [{"direction": "u", "value": 0.5}], "made_on": made_on, "tolerance": "0.1"});
+    // A quarter turn about Z (x to y), shifted by (5, 6, 7).
+    let quarter = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [5.0, 6.0, 7.0, 1.0]];
+    for v in [insert, remove] {
+        let mut kind: FeatureKind = serde_json::from_value(v).unwrap();
+        kind.transform_geometry(&quarter);
+        let saved = serde_json::to_value(&kind).unwrap();
+        let read = |v: &serde_json::Value| v.as_array().unwrap().iter().map(|c| c.as_f64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(read(&saved["made_on"]["runs"]["u"]), [0.0, 2.0, 0.0], "{saved}");
+        assert_eq!(read(&saved["made_on"]["runs"]["v"]), [0.0, 0.0, 3.0], "{saved}");
+        assert_eq!(read(&saved["face"]), [3.0, 7.0, 10.0], "{saved}");
+    }
+}
+
 /// A Morph's projection direction is a direction of the model: moved into a turned frame (a
 /// component placed turned, or made while one is active), it turns with the bodies it projects,
 /// and the frame's shift does not move it. A mirror reverses it across the mirror plane.
@@ -538,6 +561,42 @@ fn move_features_keeps_draft_and_split_planes_with_their_owners() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// #40202, #36313: a match's mirror plane given by its place is on the sheet with the picked faces:
+/// it goes with the sheet, whether the feature or the target moves or not. The quarter turn about X
+/// followed by (5,6,7) puts (1,2,3) at (6,3,9) and turns the normal +Y to +Z.
+#[test]
+fn move_features_keeps_a_matchs_mirror_plane_on_the_sheet() {
+    use solidcraft_geom::{PlaneGeom as _, Vec3Geom as _};
+
+    let sheet_delta = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, -1.0, 0.0, 0.0], [5.0, 6.0, 7.0, 1.0]];
+    let other_delta = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [40.0, 0.0, 0.0, 1.0]];
+    let doc = crate::Document::default();
+    let vals = doc.evaluation_values();
+    let near = |a: cad_values::Vec3, b: [f64; 3]| a.dist(cad_values::Vec3::from(b)) < 1e-12;
+    for plane in [
+        serde_json::json!({"type": "placed", "origin": ["1", "2", "3"], "x_dir": [0, 0, 1], "y_dir": [1, 0, 0]}),
+        serde_json::json!({"type": "custom", "plane": {"origin": [1, 2, 3], "x_dir": [0, 0, 1], "y_dir": [1, 0, 0]}}),
+    ] {
+        let value = serde_json::json!({"type": "surface_match", "body": "B", "faces": [[1, 2, 3]], "target": "T", "edges": [[1, 2, 3]],
+            "order": "g1", "mirror": {"plane": plane}, "turned_side": true, "keep_other_faces": true});
+        for (feature_moves, sheet_moves, target_moves) in (0..8).map(|i| (i & 1 != 0, i & 2 != 0, i & 4 != 0)) {
+            let mut kind: FeatureKind = serde_json::from_value(value.clone()).unwrap();
+            kind.transform_geometry_with_bodies(if feature_moves { &other_delta } else { &crate::IDENTITY }, &|body: &str| match body {
+                "B" if sheet_moves => Some(sheet_delta),
+                "T" if target_moves => Some(other_delta),
+                _ => None,
+            });
+            let FeatureKind::SurfaceMatch { faces, edges, mirror, .. } = &kind else { panic!("not a match") };
+            let (at, normal) = if sheet_moves { ([6.0, 3.0, 9.0], [0.0, 0.0, 1.0]) } else { ([1.0, 2.0, 3.0], [0.0, 1.0, 0.0]) };
+            let side = mirror.as_ref().and_then(|side| side.plane.as_ref()).unwrap();
+            let resolved = doc.resolve_plane_in(&vals, side, 0, 0, None).unwrap();
+            assert!(near(resolved.origin, at) && near(resolved.normal(), normal), "{kind:?}");
+            assert!(near(faces[0].0, at), "{kind:?}");
+            assert!(near(edges[0].0, if target_moves { [41.0, 2.0, 3.0] } else { [1.0, 2.0, 3.0] }), "{kind:?}");
         }
     }
 }

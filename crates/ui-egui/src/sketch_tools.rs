@@ -108,6 +108,9 @@ thread_local! {
     /// They stand for no constraint, so they stay apart from `GLYPHS`, whose ids a click or a
     /// box selection picks as constraints.
     static FIXED_GLYPHS: RefCell<Vec<(String, Pos2)>> = const { RefCell::new(Vec::new()) };
+    /// `GLYPHS` and `FIXED_GLYPHS` of the other views ([`crate::per_view`]).
+    static GLYPHS_KEPT: RefCell<crate::per_view::Kept<(String, Pos2)>> = const { RefCell::new(crate::per_view::Kept::new()) };
+    static FIXED_GLYPHS_KEPT: RefCell<crate::per_view::Kept<(String, Pos2)>> = const { RefCell::new(crate::per_view::Kept::new()) };
     static GLYPH_PX: Cell<f32> = const { Cell::new(GLYPH) };
     /// The glyph centres (constraint and fixed) each view drew last, by window and canvas: a
     /// second Model window draws its own, at its own camera, and Automatic placement in one view
@@ -144,7 +147,7 @@ thread_local! {
     /// The face a Canvas or Decal click was refused on, when a fixed plane would do.
     static FIXED_OFFER: RefCell<Option<FixedOffer>> = const { RefCell::new(None) };
     /// The link the Repair Link tool gives a new source.
-    static REPAIR: RefCell<Option<String>> = const { RefCell::new(None) };
+    static REPAIR: RefCell<Option<Repair>> = const { RefCell::new(None) };
     /// The tool finished its job with this click and ends.
     static ENDED: Cell<bool> = const { Cell::new(false) };
     /// Analysis markers shown while an analysis tool is active: (where, label).
@@ -155,6 +158,16 @@ thread_local! {
     /// last point is on screen.
     static TRIM_REMOVED: RefCell<Vec<Vec<Vec2>>> = const { RefCell::new(Vec::new()) };
     static TRIM_LAST: Cell<Option<Pos2>> = const { Cell::new(None) };
+}
+
+/// What Repair Link works on.
+struct Repair {
+    /// The design (`Session::uid`) and the sketch the link is in: every sketch has its own `j1`, and
+    /// Repeat can start the tool again in another one.
+    sketch: (u64, Option<u64>),
+    link: String,
+    /// The link was made from a whole body, so a click gives it a body again (#46022).
+    body: bool,
 }
 
 /// Screen distance the pointer moves before a Trim drag's path takes another point.
@@ -1224,7 +1237,7 @@ pub fn refine_snap(
             };
             let (label, arg) = match woken_kind {
                 Some(kind @ (SnapKind::Centre | SnapKind::FaceCentre)) => ("Ctr", ext_arg(kind)),
-                Some(kind @ SnapKind::Middle) => ("Mid", ext_arg(kind)),
+                Some(kind @ (SnapKind::Middle | SnapKind::AxisMiddle)) => ("Mid", ext_arg(kind)),
                 Some(kind @ SnapKind::End) if body.is_empty() => ("End", ext_arg(kind)),
                 Some(SnapKind::End) => ("End", vertex),
                 Some(SnapKind::Vertex) | None => ("Pt", vertex),
@@ -1410,13 +1423,15 @@ pub fn refine_snap(
 
     // 2. Non-locked candidates: curve "On", Line-tool H/V or directional inference, and point alignment.
     // The free coordinate still follows the grid: on the drawn step (#7114), or on the finer
-    // lattice between the lines with the preference off (#41286).
+    // lattice between the lines with the preference off (#41286), or on the user's own step (#2604).
     let grid_ctx = crate::prefs::grid_draw_context(&app.preferences, &app.session.doc.units, 0.0);
     let (minor, fine) = solidcraft_engine::view::sketch_grid_step_with(app.cam.half_height(), grid_ctx);
     // `fixed` is the coordinate the point lines up with, on the other axis: the crossing has to
     // run through it. Snap off (Sketch Palette) changes nothing here.
     let g = |free: f64, fixed: f64| {
-        if app.preferences.sketch_snap_to_visible_grid {
+        if let Some(step) = crate::prefs::sketch_snap_step(&app.preferences) {
+            solidcraft_engine::view::sketch_grid_lattice_axis(free, step)
+        } else if app.preferences.sketch_snap_to_visible_grid {
             solidcraft_engine::view::sketch_grid_free(free, fixed, minor, fine)
         } else {
             solidcraft_engine::view::sketch_grid_lattice_axis(free, solidcraft_engine::view::sketch_grid_fine_step(minor))
@@ -1752,6 +1767,12 @@ pub(crate) fn glyph_rects(glyph: f32) -> Vec<egui::Rect> {
     rects
 }
 
+/// The glyphs are those view `to` drew ([`crate::per_view`]).
+pub(crate) fn turn_view(from: crate::per_view::View, to: crate::per_view::View) {
+    crate::per_view::turn(&GLYPHS, &GLYPHS_KEPT, from, to);
+    crate::per_view::turn(&FIXED_GLYPHS, &FIXED_GLYPHS_KEPT, from, to);
+}
+
 /// A view the glyphs were drawn in: its window and canvas.
 pub(crate) type GlyphView = (egui::ViewportId, egui::Rect);
 
@@ -2015,6 +2036,7 @@ pub fn hint(id: &str) -> Option<String> {
     Some(
         match id {
             "sketch.project" => tr!("sketch.hint.project"),
+            "sketch.repair_link" if repairs_body() => tr!("sketch.hint.repair_link_body"),
             "sketch.repair_link" => "Repair Link: click the edge, face, vertex or sketch curve the projection should follow now",
             "sketch.intersect" => tr!("sketch.hint.intersect"),
             "sketch.include_3d" => tr!("sketch.hint.include_3d"),
@@ -2040,7 +2062,7 @@ pub fn hint(id: &str) -> Option<String> {
             "sketch.slot.arc_center" => tr!("sketch.hint.slot.arc_center"),
             "sketch.spline.fit_point" => tr!("sketch.hint.spline.fit_point"),
             "sketch.spline.control_point" | "sketch.spline.control_point_5" => tr!("sketch.hint.spline.control_point"),
-            "sketch.text" => tr!("sketch.hint.text"),
+            "sketch.text" => tr!("sketch.hint.text_or_box"),
             "sketch.edit_text" => tr!("sketch.hint.edit_text"),
             "sketch.blend_curve" => tr!("sketch.hint.blend_curve"),
             "sketch.constraint.curvature" => tr!("sketch.hint.constraint.curvature"),
@@ -2112,10 +2134,19 @@ pub(crate) fn take_ended() -> bool {
 }
 
 /// Start Repair Link for `link` of the sketch being edited: the next model reference clicked
-/// becomes its source.
+/// becomes its source. A link made from a whole body, or from a feature's bodies, takes a body.
 pub(crate) fn start_repair(app: &mut SolveApp, link: &str) {
-    REPAIR.with(|l| *l.borrow_mut() = Some(link.to_string()));
+    use solidcraft_engine::sketch::LinkSource;
+    let source = active_sketch(app).and_then(|id| app.session.doc.sketch(id).ok()).and_then(|sk| sk.link(link)).map(|l| &l.source);
+    let body = matches!(source, Some(LinkSource::Body { .. } | LinkSource::FeatureBodies { .. }));
+    let sketch = (app.session.uid, active_sketch(app));
+    REPAIR.with(|r| *r.borrow_mut() = Some(Repair { sketch, link: link.to_string(), body }));
     app.start("sketch.repair_link");
+}
+
+/// Whether Repair Link takes the whole body under the pointer, not the face, edge or vertex there.
+pub(crate) fn repairs_body() -> bool {
+    REPAIR.with(|r| r.borrow().as_ref().is_some_and(|r| r.body))
 }
 
 /// Translate the projection workflow's defaults into explicit command inputs: strict
@@ -2444,7 +2475,12 @@ pub fn on_click(app: &mut SolveApp, tool: &mut Tool, proj: &Proj, pos: Pos2) {
         }
         Mode::ModelRef if cmd == "sketch.project" => project_click(app, proj, pos, &hits),
         Mode::ModelRef => {
-            let r = hits.iter().find_map(|h| model_ref(app, h));
+            let r = if cmd == "sketch.repair_link" && repairs_body() {
+                // By its face, as an input for bodies takes one.
+                hits.iter().find_map(|h| if let Hit::Face { body, .. } = h { Some(json!({"body": body})) } else { None })
+            } else {
+                hits.iter().find_map(|h| model_ref(app, h))
+            };
             let Some(r) = r else { return };
             match cmd {
                 "sketch.fit_curves_to_section" => {
@@ -2459,9 +2495,11 @@ pub fn on_click(app: &mut SolveApp, tool: &mut Tool, proj: &Proj, pos: Pos2) {
                     }
                 }
                 "sketch.repair_link" => {
-                    let Some(link) = REPAIR.with(|l| l.borrow().clone()) else { return };
+                    let here = (app.session.uid, active_sketch(app));
+                    let link = REPAIR.with(|r| r.borrow().as_ref().filter(|r| r.sketch == here).map(|r| r.link.clone()));
+                    let Some(link) = link else { return };
                     if app.run(cmd, json!({"link": link, "ref": r})).is_ok() {
-                        REPAIR.with(|l| *l.borrow_mut() = None);
+                        REPAIR.with(|r| *r.borrow_mut() = None);
                         app.set_status(tr!("sketch.projection_repaired"), false);
                         ENDED.with(|e| e.set(true));
                     }
@@ -2696,7 +2734,8 @@ fn project_to_surface_click(app: &mut SolveApp, tool: &mut Tool, hits: &[Hit]) {
             json!({"curves": curves, "faces": faces})
         }
     };
-    if surface_along_curves() {
+    // A 3D sketch nobody chose a plane for has no normal of its own to project along.
+    if surface_along_curves() || crate::sketch3d::no_plane_chosen(app) {
         params["direction"] = json!("curve");
     }
     if surface_past_edge() {
@@ -2885,6 +2924,14 @@ fn run_points(app: &mut SolveApp, t: &Tool) -> bool {
         _ => return false,
     };
     crate::tools::draw(app, t, params).is_ok()
+}
+
+/// The Text tool's drag from `from` was let go at the tool's hover: the text goes in the box
+/// between them. False: that is no box (see [`crate::sketch_text::place_box`]).
+pub(crate) fn end_text_box(app: &mut SolveApp, from: Vec2) -> bool {
+    let to = app.tool.as_ref().filter(|t| t.cmd == "sketch.text").and_then(|t| t.hover.as_ref()).map(|h| h.0);
+    let height = round_nice(app.cam.half_height() * 0.1);
+    to.is_some_and(|to| crate::sketch_text::place_box(app, from, to, height))
 }
 
 /// Drops the picks of a curve-picking tool that no longer name a curve or point of the active
@@ -3596,6 +3643,37 @@ fn constraint_name(app: &SolveApp, kind: &solidcraft_engine::sketch::ConstraintK
     }
 }
 
+/// The glyphs placed so far, by screen cell, so that a new one is compared with its neighbours
+/// only: comparing with every glyph before it, every frame, made a sketch of a thousand or so
+/// constraints slow to edit.
+struct GlyphCells {
+    side: f32,
+    cells: std::collections::HashMap<(i32, i32), Vec<Pos2>>,
+}
+
+impl GlyphCells {
+    /// Cells for [`GlyphCells::near`] with a reach up to `side`.
+    fn new(side: f32) -> GlyphCells {
+        GlyphCells { side: side.max(1.0), cells: Default::default() }
+    }
+
+    fn cell(&self, p: Pos2) -> (i32, i32) {
+        ((p.x / self.side).floor() as i32, (p.y / self.side).floor() as i32)
+    }
+
+    fn add(&mut self, p: Pos2) {
+        self.cells.entry(self.cell(p)).or_default().push(p);
+    }
+
+    /// The glyphs of the cells around `p`: every one within a cell's side of it, and some
+    /// farther.
+    fn near(&self, p: Pos2) -> impl Iterator<Item = Pos2> + '_ {
+        let (x, y) = self.cell(p);
+        let around = (-1..=1).flat_map(move |i| (-1..=1).map(move |j| (x.saturating_add(i), y.saturating_add(j))));
+        around.filter_map(|cell| self.cells.get(&cell)).flatten().copied()
+    }
+}
+
 fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Pos2>) {
     let Some(sid) = active_sketch(app) else {
         crate::sketch_group_canvas::clear();
@@ -3652,10 +3730,19 @@ fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Po
         _ => hidden.contains(c.id.as_str()),
     };
     let mut anchors: Vec<(String, Option<Fixed>, Vec3, Option<Vec3>)> = Vec::new();
+    let round_starts = ss.sketch.lead_in_starts();
     for c in glyph_constraints(&ss.sketch).filter(|c| !hides(c)) {
         if app.ui.constraint_glyphs_selected_only
             && !glyph_group_visible_when_selected(&ss.sketch, &c.id, &app.session.selection, picked.as_deref(), |id| ss.report.failing.contains(id))
         {
+            continue;
+        }
+        // What holds a curvature-continuous round on its lines shows where they run into it, not at
+        // the hidden corner.
+        if let solidcraft_engine::sketch::ConstraintKind::PointOnCurve { p, c: on } = c.kind
+            && let Some(at) = round_starts.get(&(p, on))
+        {
+            anchors.push((c.id.clone(), None, ss.plane.to_world(*at), None));
             continue;
         }
         anchors.extend(
@@ -3690,6 +3777,8 @@ fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Po
         anchors.extend(wire_glyph_anchors(&ss.sketch, &c.kind).into_iter().map(|at| (c.id.clone(), None, at, None)));
     }
     let mut placed: Vec<(String, Pos2, Pos2, Option<Fixed>)> = Vec::new();
+    // As wide as the farthest any glyph is kept from another (the break-off glyph below).
+    let mut taken_cells = GlyphCells::new(glyph + 2.0);
     for (id, fixed, at, dir) in anchors {
         let Some(base) = proj.to_screen(at) else { continue };
         // The entity's direction on screen, and its side.
@@ -3701,7 +3790,7 @@ fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Po
             None => egui::vec2(0.7, -0.7),
         };
         let step = if dir.is_some() { egui::vec2(side.y, -side.x) } else { egui::vec2(1.0, 0.0) };
-        let free = |sp: Pos2| !placed.iter().any(|(_, q, _, _)| q.distance(sp) < glyph + 1.0);
+        let free = |sp: Pos2| !taken_cells.near(sp).any(|q| q.distance(sp) < glyph + 1.0);
         let start = |s: egui::Vec2| base + s * (glyph * 0.9);
         let side = if on_dim(start(side)) && !on_dim(start(-side)) { -side } else { side };
         // Step along until clear of other glyphs, preferring a spot clear of dimension
@@ -3717,6 +3806,7 @@ fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Po
             None
         };
         let sp = settle(true).or_else(|| settle(false)).unwrap_or_else(|| start(side) + step * (12.0 * (glyph + 2.0)));
+        taken_cells.add(sp);
         placed.push((id, sp, base, fixed));
     }
     // The hovered glyph instance (a Parallel draws one per entity, all with the same id).
@@ -3769,6 +3859,11 @@ fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Po
     let held = crate::sketch_group_canvas::held_set(&ss.sketch);
     let mut drawn: Vec<(String, Pos2)> = Vec::new();
     let mut drawn_fixed: Vec<(String, Pos2)> = Vec::new();
+    // Each constraint by its id, the first of one id as a search finds it: a search per glyph
+    // grows with the square of the sketch's constraints.
+    let by_id: std::collections::HashMap<&str, &solidcraft_engine::sketch::Constraint> =
+        ss.sketch.constraints.iter().rev().map(|c| (c.id.as_str(), c)).collect();
+    let redundant_ids: std::collections::HashSet<&str> = ss.report.redundant.iter().map(String::as_str).collect();
     for (id, sp, base, fixed) in &placed {
         if let Some(fixed) = fixed {
             let lit = hovered_fixed == Some(*fixed);
@@ -3783,18 +3878,18 @@ fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Po
             drawn_fixed.push((id.clone(), *sp));
             continue;
         }
-        let kind = ss
-            .sketch
-            .constraints
-            .iter()
-            .find(|c| &c.id == id)
-            .map(|c| c.kind.clone())
-            .or_else(|| ss.sketch.wire_constraints.iter().find(|c| &c.id == id).and_then(|c| wire_glyph_kind(&c.kind)));
+        let own = by_id.get(id.as_str());
+        let kind =
+            own.map(|c| c.kind.clone()).or_else(|| ss.sketch.wire_constraints.iter().find(|c| &c.id == id).and_then(|c| wire_glyph_kind(&c.kind)));
         let Some(kind) = kind else { continue };
-        let group = glyph_group(&ss.sketch, id);
+        // Only a MidPoint glyph stands for more constraints than its own.
+        let group = match own.map(|c| &c.kind) {
+            Some(solidcraft_engine::sketch::ConstraintKind::Midpoint { .. }) => glyph_group(&ss.sketch, id),
+            _ => vec![id.clone()],
+        };
         let failing = group.iter().any(|g| constraint_is_failing(&ss.report, g));
         // Redundant (already implied by the others, but holding): dimmed, not an error.
-        let redundant = !failing && group.iter().all(|g| ss.report.redundant.contains(g));
+        let redundant = !failing && group.iter().all(|g| redundant_ids.contains(g.as_str()));
         let selected = picked.as_deref() == Some(id.as_str())
             || app.session.selection.iter().any(|s| matches!(s, solidcraft_engine::Sel::SketchConstraint { id: x } if group.contains(x)));
         let lit = selected || hovered.as_deref() == Some(id.as_str());
@@ -3857,7 +3952,7 @@ fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Po
                 egui::vec2(0.0, -1.0),
                 egui::vec2(0.0, 1.0),
             ];
-            let free = |sp: Pos2| !placed.iter().any(|(_, q, _, _)| q.distance(sp) < glyph + 2.0) && !on_dim(sp);
+            let free = |sp: Pos2| !taken_cells.near(sp).any(|q| q.distance(sp) < glyph + 2.0) && !on_dim(sp);
             let center = dirs.iter().map(|d| base + *d * (glyph * 1.15)).find(|&sp| free(sp)).unwrap_or(base + dirs[0] * (glyph * 1.15));
             egui::Rect::from_center_size(center, egui::vec2(glyph, glyph))
         });
@@ -4390,6 +4485,32 @@ mod glyph_view_tests {
         assert_eq!(super::glyph_rects_in(b, 15.0).len(), 2);
         let other = (egui::ViewportId::ROOT, egui::Rect::from_min_size(egui::pos2(400.0, 0.0), egui::vec2(400.0, 300.0)));
         assert!(super::glyph_rects_in(other, 15.0).is_empty(), "a view that drew none has none");
+    }
+}
+
+#[cfg(test)]
+mod glyph_cell_tests {
+    use super::GlyphCells;
+    use egui::{Pos2, pos2};
+
+    #[test]
+    fn glyphs_are_as_clear_by_cell_as_against_every_glyph() {
+        let side = 17.0;
+        let mut cells = GlyphCells::new(side);
+        let mut all: Vec<Pos2> = Vec::new();
+        // Glyphs crowded, negative, on cell borders, far off and unusable.
+        let odd = [pos2(0.0, 0.0), pos2(side, -side), pos2(f32::NAN, 3.0), pos2(f32::INFINITY, 0.0), pos2(1e30, -1e30)];
+        let spread = (0..600).map(|i| pos2((i * 37 % 211) as f32 - 100.0, (i * 53 % 197) as f32 * 0.9 - 80.0));
+        for p in odd.into_iter().chain(spread) {
+            for reach in [side - 1.0, side] {
+                for at in [p, p + egui::vec2(reach, 0.0), p + egui::vec2(-9.0, 11.0)] {
+                    let close = |q: &Pos2| q.distance(at) < reach;
+                    assert_eq!(cells.near(at).any(|q| close(&q)), all.iter().any(close), "{at:?} within {reach}");
+                }
+            }
+            cells.add(p);
+            all.push(p);
+        }
     }
 }
 
@@ -5162,6 +5283,47 @@ mod project_surface_tests {
         h.step(&json!({"key": "Escape"})).unwrap();
         h.frames(2);
         assert!(crate::scenario::handle_at("sketch_palette:project_surface:along_sketch").is_none(), "the choice goes with the tool");
+    }
+
+    /// In a 3D sketch nobody chose a plane for, the palette names no current plane, and Project to
+    /// Surface follows the curves' own sketch while its direction is still set to This sketch:
+    /// along the XY plane such a sketch rests on, the line (x -8..8, z = 20, 40 from the axis) would
+    /// miss the wall. The line lands on the cylinder of radius 20 at z = 20, and the direction kept for other sketches stays. A 3D sketch on a chosen plane still names it.
+    #[test]
+    fn a_3d_sketch_without_a_chosen_plane_names_none_and_projects_along_the_curves_sketch() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.run("solid.cylinder", json!({"radius": 20, "height": 50})).unwrap();
+        // On XZ the sketch's y runs along world -Z.
+        let src = h.app.run("sketch.create", json!({"plane": "XZ", "offset": 40})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.run("sketch.line", json!({"points": [[-8, -20], [8, -20]], "ids": ["l"]})).unwrap();
+        h.app.run("sketch.finish", json!({})).unwrap();
+
+        h.app.run("sketch.create3d", json!({})).unwrap();
+        super::set_surface_along_curves(false);
+        h.step(&json!({"start": "sketch.project_to_surface"})).unwrap();
+        h.settle();
+        h.frames(2);
+        assert!(crate::scenario::rect_of("sketch_palette:plane").is_none(), "no plane was chosen, so none is named");
+
+        h.app.tool.as_mut().unwrap().picks.push(json!({"sketch": src, "curve": "l"}).to_string());
+        h.app.tool.as_mut().unwrap().picks.push("|".into());
+        h.step(&json!({"click": {"world": [0, -20, 20]}})).unwrap();
+        h.settle();
+        {
+            let state = crate::open_meshing::session_world(&h.app.session);
+            let sketch = &state.sketch(h.app.session.active_sketch.unwrap()).unwrap().sketch;
+            assert_eq!(sketch.wires.len(), 1, "the line on the cylinder");
+            for p in &sketch.wires[0].pts {
+                assert!((p.x.det_hypot(p.y) - 20.0).abs() < 1e-3 && (p.z - 20.0).abs() < 1e-3, "{p:?}");
+            }
+        }
+        assert!(!super::surface_along_curves(), "the choice for other sketches is kept");
+        h.app.run("sketch.finish", json!({})).unwrap();
+
+        h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+        h.app.run("sketch.options", json!({"sketch_3d": true})).unwrap();
+        h.frames(3);
+        assert!(crate::scenario::rect_of("sketch_palette:plane").is_some(), "a chosen plane is still named");
     }
 
     /// Project to Surface's Continue past the face's edge (#34823): a line at x = 0, y = 40 from

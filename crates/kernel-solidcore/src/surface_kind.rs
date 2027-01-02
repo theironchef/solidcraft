@@ -26,7 +26,42 @@ pub fn face_surface(b: &Body, face: usize) -> Option<FaceSurface> {
     if let Some(held) = b.held_face_surface(face) {
         return FaceSurface::from_held(held);
     }
-    surface_of(b.record(), face).or_else(|| torus_of_face(b, face))
+    surface_of(b.record(), face).or_else(|| plane_of_spline_face(b, face)).or_else(|| torus_of_face(b, face))
+}
+
+/// A spline's plane only when the kernel proves its complete control hull planar.
+fn plane_of_spline_face(b: &Body, face: usize) -> Option<FaceSurface> {
+    let forward = solidcraft_kernel_api::brep_values::natural_out(b.record(), face)?;
+    let plane = solidcore_ops::face_surface::spline_plane(b.record(), face, forward).ok()??;
+    Some(FaceSurface::Plane { normal: Vec3::from(plane.normal).unit()?, point: Vec3::from(plane.origin) })
+}
+
+/// The cones faces of `b` lie on, by face, as the way of the axis and the angle between it and
+/// the side. A lazily placed body is read from its part's record, only the axes turned with it, so
+/// asking makes no record of its own.
+#[must_use]
+pub fn face_cones(b: &Body) -> Vec<(usize, UnitVec3, f64)> {
+    if b.is_mesh() {
+        return Vec::new();
+    }
+    if b.held_face_surface(0).is_some() {
+        let cone = |f| match face_surface(b, f)? {
+            FaceSurface::Cone { axis, half_angle, .. } => Some((f, axis, half_angle)),
+            _ => None,
+        };
+        return (0..b.face_count()).filter_map(cone).collect();
+    }
+    let (part, placed) = (b.record.topology(), b.record.lazy());
+    let cone = |(f, face): (usize, &Face)| {
+        let Surface::Cone { .. } = face.surface else { return None };
+        let FaceSurface::Cone { axis, half_angle, .. } = surface_of(part, f)? else { return None };
+        let axis = match placed {
+            Some(moved) => Vec3::from(moved.motion().direction([axis.x, axis.y, axis.z])).unit()?,
+            None => axis,
+        };
+        Some((f, axis, half_angle))
+    };
+    part.faces.iter().enumerate().filter_map(cone).collect()
 }
 
 /// `s` as a held body's kernel gives it ([`HeldSurface`]), for the loopback kernel.

@@ -42,13 +42,14 @@
 
 use solidcore::blend::open_limit::{open_limit, OpenLimit};
 use solidcore::geom::attribute::{ids, Attribute, AttributeHandle, AttributeHandlers, Behavior};
+use solidcore::topology::face::p2::interior_line_samples;
 use solidcore::topology::{edge, vertex};
 use solidcore::EntityRef;
 use solidcore::Vec3;
 
 use super::{
     blend_expect, blend_impl_in, done, Blend, BlendOptions, Blended, ChamferCorner, Contract,
-    Corners, EdgeOverflow, Expect, InTurn, LeftWithout, SplitEnds,
+    Corners, EdgeOverflow, Expect, InTurn, LeftWithout,
 };
 use crate::session::{read_body, with_body};
 use crate::{Body, BooleanOp, Error, Result};
@@ -289,6 +290,42 @@ fn apart(
     let Some(expect) = planned else {
         return Ok(None);
     };
+    let sets: Vec<Vec<usize>> = edges.iter().map(|&i| vec![i]).collect();
+    let made = each_alone(
+        &snapshot,
+        copied_order.as_ref(),
+        kind,
+        &sets,
+        size,
+        options,
+        InTurn::Yes,
+        expect,
+    )?;
+    let Some((out, made)) = made else {
+        return Ok(None);
+    };
+    if !body.take_from_unchanged(&out, seen) {
+        return Err(Error::ChangedMeanwhile);
+    }
+    Ok(Some(made))
+}
+
+/// The blends of `size` on the `sets` of edges of `snapshot` (through `order`), each set blended alone
+/// on a copy and the copies intersected: the body, `expect` of it, and the faces the blends made, by
+/// index in its face list. `None` where one alone is refused or an intersection gives nothing.
+///
+/// # Errors
+/// As [`at_limit_apart`].
+fn each_alone(
+    snapshot: &Body,
+    order: Option<&crate::Order>,
+    kind: Blend,
+    sets: &[Vec<usize>],
+    size: f64,
+    options: BlendOptions,
+    in_turn: InTurn,
+    expect: Expect,
+) -> Result<Option<(Body, Vec<usize>)>> {
     // the caller's judge is asked of the body it keeps ([`done`] below)
     let inner = BlendOptions {
         judge: None,
@@ -298,8 +335,8 @@ fn apart(
         ..options
     };
     let mut out: Option<Body> = None;
-    for &i in edges {
-        let (alone, mapped) = match copied_order.as_ref() {
+    for set in sets {
+        let (alone, mapped) = match order {
             Some(o) => {
                 let (copy, mapped) = snapshot.copy_with_order(o)?;
                 (copy, Some(mapped))
@@ -311,14 +348,13 @@ fn apart(
                 &alone,
                 mapped.as_ref(),
                 kind,
-                &[i],
-                &[size],
+                set,
+                &vec![size; set.len()],
                 &[],
                 &[],
                 Corners::Filled,
                 inner,
-                InTurn::Yes,
-                SplitEnds::No,
+                in_turn,
             )
         });
         let made = match alone_made {
@@ -338,14 +374,39 @@ fn apart(
     let Some(out) = out else {
         return Ok(None);
     };
-    let made = finished(&out, expect, options.contract)?;
-    let Some(made) = made else {
-        return Ok(None);
-    };
-    if !body.take_from_unchanged(&out, seen) {
-        return Err(Error::ChangedMeanwhile);
-    }
-    Ok(Some(made))
+    Ok(finished(&out, expect, options.contract)?.map(|made| (out, made)))
+}
+
+/// The blends of `size` on the convex edges of `sets`, no two sets meeting but at a mitre, or sharing
+/// edges whose corners are each whole in one of them, each set blended alone on `snapshot` with the
+/// walls that stand at it, and the bodies intersected (tangency-labs/solidcraft#46312): a convex
+/// blend only takes material off, so that is the part less what each set takes. `None` where a set
+/// alone is refused.
+///
+/// # Errors
+/// As [`at_limit_apart`].
+pub(super) fn sets_apart(
+    snapshot: &Body,
+    order: Option<&crate::Order>,
+    kind: Blend,
+    sets: &[Vec<usize>],
+    size: f64,
+    options: BlendOptions,
+) -> Result<Option<(Body, Vec<usize>)>> {
+    let expect = with_body("blend_sets_apart", snapshot, |k, b| {
+        let expect = blend_expect(k, b, options.contract)?.judged_by(options.judge);
+        Ok(Ok::<_, Error>(expect))
+    })??;
+    each_alone(
+        snapshot,
+        order,
+        kind,
+        sets,
+        size,
+        options,
+        InTurn::No,
+        expect,
+    )
 }
 
 /// The blends of `left`'s edges added to `body`, on which a larger blend of the same call, going
@@ -356,9 +417,10 @@ fn apart(
 /// upright at its end both rounded at 3.5 keeps 269.975402 of its 300, where the top edge's round
 /// alone leaves 273.770982. `body` takes the result; the faces all the blends made, by index in its
 /// face list (`made` are those it has now). `None`, `body` untouched, where one alone is refused
-/// or an intersection gives nothing, or where the blends `body` has took more off than each of them
-/// takes alone: two rounds wider than the face between them can run through each other and come out
-/// wrong (tangency-labs/solidcraft#40783), and taking more off would put the part further off.
+/// or an intersection gives nothing or leaves the blend out ([`runs_through`]), or where the blends
+/// `body` has took more off than each of them takes alone: two rounds wider than the face between
+/// them can run through each other and come out wrong (tangency-labs/solidcraft#40783), and taking
+/// more off would put the part further off.
 ///
 /// # Errors
 /// A blend's cancellation, the session running out of fuel, a kernel failure of the
@@ -396,7 +458,6 @@ pub(super) fn with_taken_edges(
                 Corners::Filled,
                 inner,
                 InTurn::Yes,
-                SplitEnds::No,
             )
         })?;
         Ok((alone, blended))
@@ -411,8 +472,13 @@ pub(super) fn with_taken_edges(
             return Ok(None);
         }
     }
+    let mut blends = Vec::new();
     for (_, edge, size) in left.edges {
         let (alone, blended) = alone_at(edge, size)?;
+        blends.push((
+            points_of(&alone, &blended.made)?,
+            super::on_the_boundary(size),
+        ));
         mark_made(&alone, &blended.made)?;
         out = match intersected(out, alone)? {
             Some(both) => both,
@@ -422,10 +488,51 @@ pub(super) fn with_taken_edges(
     let Some(made) = finished(&out, expect, options.contract)? else {
         return Ok(None);
     };
+    for (points, near) in blends {
+        if runs_through(&out, points, near)? {
+            return Ok(None);
+        }
+    }
     if !body.take_from_unchanged(&out, seen) {
         return Err(Error::ChangedMeanwhile);
     }
     Ok(Some(made))
+}
+
+/// Points inside the faces of `body` at `faces` in its list.
+fn points_of(body: &Body, faces: &[usize]) -> Result<Vec<[f64; 3]>> {
+    let copy = body.copy()?;
+    with_body("taken_edge_points", &copy, |k, b| {
+        let list = b.face_list().to_vec();
+        let mut points = Vec::new();
+        for &f in faces.iter().filter_map(|&i| list.get(i)) {
+            for at in super::OWN_BLEND_SAMPLES {
+                for p in interior_line_samples(k, b, f, at)? {
+                    points.push([p.x, p.y, p.z]);
+                }
+            }
+        }
+        Ok(Ok::<_, Error>(points))
+    })?
+}
+
+/// Whether one of `points` is inside the material of `body`, further than `near` from its boundary.
+/// Of a blend's points none is, once the part is intersected with the one that has the blend: where
+/// one is, the intersection left the blend out (tangency-labs/solidcraft#45899).
+fn runs_through(body: &Body, points: Vec<[f64; 3]>, near: f64) -> Result<bool> {
+    let points: Vec<([f64; 3], f64)> = points.into_iter().map(|p| (p, near)).collect();
+    read_body("taken_edge_left_out", body, |k, b| {
+        let placed = crate::measure::locate_points_with_tolerances(k, b, &points);
+        Ok(placed.into_iter().any(|at| {
+            matches!(
+                at,
+                Ok(crate::measure::Located::InRegion {
+                    material: Some(true),
+                    ..
+                })
+            )
+        }))
+    })
 }
 
 /// The relative accuracy [`with_taken_edges`] measures its volumes to.

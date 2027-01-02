@@ -4,6 +4,7 @@ use cad_geom::det::DetMath;
 use cad_values::Vec3;
 use serde_json::Value;
 use solidcraft_derive::json;
+use solidcraft_doc::ModelBody;
 use solidcraft_geom::prelude::*;
 use std::sync::Arc;
 
@@ -268,6 +269,54 @@ fn selection_visibility_section_and_view_revisions_reuse_world_geometry() {
     assert!(Arc::ptr_eq(&world, &session.scratch().world_state().unwrap()));
 }
 
+/// #46641: the box a body keeps is that of its mesh, to the last bit, for a part's own bodies, its
+/// placed, turned, mirrored and patterned copies, an inserted mesh, a part shown where a drag has it,
+/// and after the design changed.
+#[test]
+fn a_kept_box_is_the_box_of_the_mesh() {
+    let mut session = Session::default();
+    run(&mut session, "parameters.add", json!({"name":"width","expression":"20 mm"}));
+    let first = run(&mut session, "component.create", json!({"name":"Part","grounded":false}))["occurrence"].as_u64().unwrap();
+    run(&mut session, "solid.box", json!({"length":"width","width":10,"height":8,"corner":[3,0,0],"body_name":"Flat"}));
+    run(&mut session, "solid.sphere", json!({"radius":7,"center":[40,5,2],"operation":"new","body_name":"Ball"}));
+    run(&mut session, "solid.mirror", json!({"bodies":["Ball"],"plane":"YZ"}));
+    run(&mut session, "solid.pattern.rectangular", json!({"bodies":["Flat"],"dir1":[0,1,0],"count1":3,"spacing1":25}));
+    let path = std::env::temp_dir().join(format!("solidcraft-kept-box-{}.stl", std::process::id()));
+    run(&mut session, "file.save_mesh", json!({"path":path}));
+    run(&mut session, "component.activate", json!({"component":0}));
+    run(&mut session, "file.insert_mesh", json!({"path":path,"name":"Scan"}));
+    let _ = std::fs::remove_file(&path);
+    let turned = json!({"occurrence":first,"translate":[9,80,3],"axis":[1,2,3],"angle":"35 deg"});
+    let second = run(&mut session, "occurrence.copy", turned)["occurrence"].as_u64().unwrap();
+    let mut boxes = Vec::new();
+    let mut check = |session: &Session, step: &str| {
+        let world = session.world_state().unwrap();
+        assert!(world.bodies.len() >= 11 && world.bodies.iter().any(|b| b.body.is_mesh()), "{step}: {} bodies", world.bodies.len());
+        for b in world.bodies.iter().chain(&session.model.state().bodies) {
+            let kept = b.mesh_bounds();
+            assert!(!kept.is_empty() && b.mesh_bounds_made(), "{step}: {}", b.name);
+            assert_eq!(kept, b.mesh().bounds(), "{step}: {}", b.name);
+            assert_eq!(kept, b.mesh_bounds(), "{step}: {}, with its own mesh made", b.name);
+        }
+        boxes.push(world.bodies.iter().map(ModelBody::mesh_bounds).collect::<Vec<_>>());
+    };
+    check(&session, "placed");
+    run(&mut session, "occurrence.move", json!({"occurrence":second,"translate":[10,20,0],"capture":false}));
+    check(&session, "moved, not captured");
+    let mut moved = crate::doc::IDENTITY;
+    moved[3] = [0., 0., 30., 1.];
+    session.drag_preview = Some(crate::DragPreview { design: session.doc.clone(), moves: [(second, moved)].into() });
+    check(&session, "dragged");
+    session.drag_preview = None;
+    run(&mut session, "parameters.change", json!({"name":"width","expression":"31 mm"}));
+    check(&session, "a parameter changed");
+    run(&mut session, "edit.undo", json!({}));
+    check(&session, "undone");
+    for pair in boxes.windows(2) {
+        assert_ne!(pair[0], pair[1], "each step moves a box");
+    }
+}
+
 #[test]
 fn world_cache_requires_exact_design_model_pending_and_author_context() {
     let mut session = Session::default();
@@ -340,6 +389,50 @@ fn world_cache_requires_exact_design_model_pending_and_author_context() {
         !Arc::ptr_eq(&replaced, &session.world_state().unwrap()),
         "a new evaluated model must invalidate even when the document Arc is unchanged"
     );
+}
+
+/// A drawing places nothing, so the bodies placed for a design stand for it with its drawings edited
+/// (#32755): through two edits before a command ends, and when the command is taken back, none is placed
+/// again. What keeps them lets go of the edited design before it changes, so the next edit of the design
+/// is made in place (#7502), and its bodies are then placed where it puts them.
+#[test]
+fn an_edited_drawing_keeps_the_placed_bodies_and_the_next_edit_in_place() {
+    use crate::tests::{WORLDS_PLACED, doc_copies};
+    let mut session = Session::default();
+    let part = run(&mut session, "component.create", json!({"name":"Part","grounded":false}))["occurrence"].as_u64().unwrap();
+    run(&mut session, "solid.box", json!({"length":2,"width":3,"height":4,"body_name":"Block"}));
+    run(&mut session, "component.activate", json!({"component":"root"}));
+    run(&mut session, "occurrence.move", json!({"occurrence":part,"translate":[10,0,0],"capture":true}));
+    run(&mut session, "drawing.create", json!({}));
+    let rename = |session: &mut Session, name: &str| {
+        let renamed = session.edit_drawing("test", |drawing| {
+            drawing.name = name.into();
+            Ok(())
+        });
+        renamed.unwrap();
+    };
+    let (before, world) = (session.doc.clone(), session.world_state().unwrap());
+    WORLDS_PLACED.take();
+    for name in ["First", "Second"] {
+        rename(&mut session, name);
+        assert!(Arc::ptr_eq(&world, &session.world_state().unwrap()), "{name}: the bodies were placed again");
+    }
+    session.doc = before;
+    assert!(Arc::ptr_eq(&world, &session.world_state().unwrap()), "taken back: the bodies were placed again");
+    assert_eq!(WORLDS_PLACED.take(), 0);
+
+    rename(&mut session, "Third");
+    doc_copies::take();
+    let at = Arc::as_ptr(&session.doc);
+    let moved = session.doc_mut().occurrences.iter_mut().find(|occurrence| occurrence.id == part).unwrap();
+    moved.transform[3][0] = 25.0;
+    assert_eq!((doc_copies::take(), Arc::as_ptr(&session.doc)), (0, at), "the next edit of the design is made in place");
+    let block = session.world_state().unwrap().bodies.iter().find(|b| b.source_name.as_deref() == Some("Block")).unwrap().clone();
+    let corner = block.mesh().bounds().min;
+    let off = [corner.x - 25.0, corner.y, corner.z];
+    assert!(off.iter().all(|d| d.abs() < 1e-9), "{corner:?}");
+    assert_fresh_world(&session);
+    assert_eq!(WORLDS_PLACED.take(), 1);
 }
 
 #[test]
@@ -660,4 +753,27 @@ fn world_cache_releases_superseded_placed_kernel_forms_and_preserves_active_bodi
     assert!(!active_b.body.holds_kernel_form(), "background release must drop active WorldCache kernel forms");
     assert!(Arc::ptr_eq(&world3, &session.world_state().unwrap()), "background release must preserve the cached world state");
     assert!(active_b.measure().unwrap().volume > 0.0, "kernel forms must rebuild transparently on next use");
+}
+
+#[test]
+fn joined_forty_mm_extrude_cap_takes_a_following_sketch_in_a_part() {
+    let mut session = Session::default();
+    run(&mut session, "component.create", json!({"name":"Part"}));
+    run(&mut session, "solid.box", json!({"length":20,"width":10,"height":5,"body_name":"Body1"}));
+    run(&mut session, "sketch.create", json!({"plane":"XY","name":"Sketch1"}));
+    run(&mut session, "sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[20,10]}));
+    run(&mut session, "sketch.finish", json!({}));
+    run(&mut session, "solid.extrude", json!({"distance":40,"operation":"join","targets":["Body1"]}));
+    // Untapered positive 40 mm join, as in #9050. Its cap is z=40,
+    // normal +Z, regardless of how the join labels its provenance.
+    // The sole body's cap contains this interior point. A point-only pick avoids assuming
+    // a face index after the join; an explicit body pick would require that index too.
+    let created = run(&mut session, "sketch.create", json!({"plane":{"face":[10,5,40]},"name":"Sketch3"}));
+    assert_eq!(created["attachment"], "exact_face");
+    run(&mut session, "sketch.finish", json!({}));
+    let id = created["sketch"].as_u64().unwrap();
+    let state = session.model.state();
+    let plane = &state.sketch(id).unwrap().plane;
+    assert!((plane.origin.z - 40.).abs() < 1e-7);
+    assert!(plane.normal().dot(Vec3::new(0., 0., 1.)) > 1. - 1e-9);
 }

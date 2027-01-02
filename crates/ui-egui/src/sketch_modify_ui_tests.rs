@@ -258,6 +258,77 @@ fn spatial_move_axis_arrows_lock_the_other_coordinates_and_obey_snap() {
     }
 }
 
+/// Two lines from a corner at (5, 5), 40 mm along X and 30 mm along Y, seen from the top with the
+/// corner picked for Move/Copy: its X and Y arrows lie along the lines.
+fn corner_between_two_lines(spatial: bool) -> Harness {
+    let mut h = Harness::new();
+    h.app.session.visibility.origin_hidden = Some(true);
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[45, 5], [5, 5], [5, 35]]})).unwrap();
+    h.call("ui.view", json!({"view": "top"}));
+    h.call("ui.camera", json!({"target": [5, 15, 0], "distance": 160}));
+    h.settle();
+    h.step(&json!({"start": "sketch.move"})).unwrap();
+    h.step(&json!({"click": {"sketch": [5, 5]}})).unwrap();
+    if spatial {
+        h.app.dialog.as_mut().unwrap().extra.insert("spatial_mode".into(), json!(true));
+    }
+    h.frames(3);
+    assert!(matches!(h.app.dialog.as_ref().unwrap().inputs[0].items.as_slice(), [Sel::SketchPoint { .. }]), "the corner is picked");
+    h
+}
+
+/// An arrow that lies along a line nobody picked still drags (#46335), with the flat handles and
+/// with the 3D manipulator. Just beside the arrow, a click still picks the line.
+#[test]
+fn a_move_arrow_drags_where_it_lies_along_an_unpicked_line() {
+    for spatial in [false, true] {
+        for (axis, name) in [(0, "move_x"), (1, "move_y")] {
+            let mut h = corner_between_two_lines(spatial);
+            let picked = h.app.dialog.as_ref().unwrap().inputs[0].items.clone();
+            let [x, y] = h.at(&json!({"handle": name})).unwrap();
+            let to = if axis == 0 { [x + 60.0, y] } else { [x, y - 60.0] };
+            h.step(&json!({"move": [x, y]})).unwrap();
+            assert!(matches!(h.app.viewport.hover, Some(crate::viewport::Hit::SketchCurve { .. })), "{name}: the line lies under the arrow");
+            h.step(&json!({"drag": [[x, y], to]})).unwrap();
+            let d = h.app.dialog.as_ref().unwrap();
+            assert_eq!(d.inputs[0].items, picked, "{name}, 3D {spatial}: the drag picks nothing");
+            let command = apply_commands(&h.app, d).unwrap_or_else(|e| panic!("{name}, 3D {spatial}: the arrow did not move the corner: {e}"));
+            let by = if spatial { &command[0].1["spatial"]["translate"] } else { &command[0].1["translate"] };
+            let by = [by[0].as_f64().unwrap(), by[1].as_f64().unwrap()];
+            assert!(by[axis] > 1.0 && by[1 - axis].abs() < 1e-9, "{name}, 3D {spatial}: {by:?}");
+        }
+    }
+
+    let mut h = corner_between_two_lines(false);
+    let [x, y] = h.at(&json!({"handle": "move_x"})).unwrap();
+    h.step(&json!({"click": [x, y + 7.0]})).unwrap();
+    let items = &h.app.dialog.as_ref().unwrap().inputs[0].items;
+    assert!(matches!(items.as_slice(), [Sel::SketchPoint { .. }, Sel::SketchCurve { .. }]), "{items:?}");
+}
+
+/// A line that only crosses an arrow keeps its pick there: the opposite side of a rectangle,
+/// clicked at its middle, under the arrow of the side picked first.
+#[test]
+fn a_click_picks_a_line_that_crosses_a_move_arrow() {
+    let mut h = rectangle();
+    h.app.session.visibility.origin_hidden = Some(true);
+    h.call("ui.view", json!({"view": "top"}));
+    h.call("ui.camera", json!({"target": [5, 10, 0], "distance": 160}));
+    h.settle();
+    h.step(&json!({"start": "sketch.move"})).unwrap();
+    h.step(&json!({"click": {"sketch": [10, 0]}})).unwrap();
+    h.frames(3);
+    let [x, y] = h.at(&json!({"sketch": [10, 10]})).unwrap();
+    let proj = crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap());
+    let d = h.app.dialog.as_ref().unwrap();
+    let triad = crate::canvas::sketch_move_triad(&h.app, d, Vec3::new(10.0, 0.0, 0.0)).unwrap();
+    assert!(crate::gizmo::arrow_at(&proj, &triad, egui::pos2(x as f32, y as f32)).is_some(), "the Y arrow crosses the upper side");
+    h.step(&json!({"click": [x, y]})).unwrap();
+    let items = &h.app.dialog.as_ref().unwrap().inputs[0].items;
+    assert_eq!(items.len(), 2, "both sides are picked: {items:?}");
+}
+
 /// Each ring rotates about its world axis and follows the sketch Snap setting.
 #[test]
 fn spatial_move_rotation_rings_turn_about_each_world_axis() {
@@ -1371,6 +1442,32 @@ fn rect(h: &mut crate::scenario::Harness, count: &str, spacing: &str, count2: &s
     }
 }
 
+/// The Offset window's Ends choice closes the offset, and starts open each time (#14925).
+#[test]
+fn offset_ends_choice_closes_the_offset() {
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    let sid = h.app.session.active_sketch.unwrap();
+    let params = |h: &Harness| apply_commands(&h.app, h.app.dialog.as_ref().unwrap()).unwrap()[0].1.clone();
+    for (pick, shape) in [(1, "line"), (2, "arc")] {
+        h.app.run("sketch.line", json!({"points": [[0, 20 * pick], [20, 20 * pick]], "ids": [shape]})).unwrap();
+        h.step(&json!({"start": "sketch.offset"})).unwrap();
+        h.app.dialog.as_mut().unwrap().inputs[0].items = vec![Sel::SketchCurve { id: shape.into(), sketch: None }];
+        h.settle();
+        assert!(params(&h).get("ends").is_none());
+        let Kind::SketchModify(Mod::Offset { ends, .. }) = &mut h.app.dialog.as_mut().unwrap().kind else { panic!("the Offset window") };
+        *ends = pick;
+        h.settle();
+        assert_eq!(params(&h)["ends"], shape);
+        let before = h.app.session.model.state().sketch(sid).unwrap().sketch.curves.len();
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        let after = h.app.session.model.state().sketch(sid).unwrap().sketch.curves.len();
+        assert_eq!(after, before + 3, "the copy and its two ends");
+    }
+}
+
 #[test]
 fn offset_free_ends_is_opt_in_for_each_use() {
     let mut h = Harness::new();
@@ -1632,6 +1729,101 @@ fn rectangular_sections_flip_and_center_independently_and_restore_even_counts_wh
     assert_eq!(commands[0].1["reversed"], true);
     assert_eq!(commands[0].1["alignment2"], "center");
     assert_eq!(commands[0].1["reversed2"], true);
+}
+
+/// #44106: in an inch design a spacing saved without a unit is in mm. The window shows it with the
+/// unit, so OK leaves the copy where it was; `p + 1/8` typed there is in inches.
+#[test]
+fn a_pattern_spacing_saved_without_a_unit_keeps_its_length_through_the_window() {
+    let copy = |h: &crate::scenario::Harness| {
+        let sid = h.app.session.active_sketch.unwrap();
+        let state = h.app.session.world_state().unwrap();
+        let sk = &state.sketch(sid).unwrap().sketch;
+        let id = format!("{}.center", sk.patterns[0].instances[0].curves[0]);
+        sk.point(sk.resolve_point(&id).unwrap()).unwrap().x
+    };
+    let (mut h, id) = open("sketch.pattern.rectangular");
+    h.app.dialog = None;
+    h.app.run("document.units", json!({"units": "in"})).unwrap();
+    h.app.run("parameters.add", json!({"name": "p", "expression": "1"})).unwrap();
+    let out = h.app.run("sketch.pattern.rectangular", json!({"entities": [id], "count": 2, "spacing": "9 mm"})).unwrap();
+    let pattern = out["pattern"].as_str().unwrap().to_owned();
+    let old = [("1/4", "(1/4) * 1 mm", 0.25), ("p + 1/8", "p + 1/8 mm", 25.525), ("max(p, 30)", "(max((p / 1 mm), 30)) * 1 mm", 30.0)];
+    for (text, shown, x) in old {
+        h.app.session.doc_mut().params.iter_mut().find(|p| p.model && p.name != "p").unwrap().expr = text.into();
+        h.app.run("parameters.change", json!({"name": "p", "expression": "1 in"})).unwrap();
+        assert!(crate::sketch_modify_ui::edit_pattern(&mut h.app, &pattern));
+        let d = h.app.dialog.take().unwrap();
+        assert!(matches!(&d.kind, Kind::SketchModify(Mod::PatternRect { spacing, .. }) if spacing == shown), "{:?}", d.kind);
+        let commands = apply_commands(&h.app, &d).unwrap();
+        h.app.run(&commands[0].0, commands[0].1.clone()).unwrap();
+        assert!((copy(&h) - x).abs() < 1e-6, "{text}: {}", copy(&h));
+    }
+    assert!(crate::sketch_modify_ui::edit_pattern(&mut h.app, &pattern));
+    rect(&mut h, "2", "p + 1/8", "1", "10 mm");
+    let d = h.app.dialog.take().unwrap();
+    let commands = apply_commands(&h.app, &d).unwrap();
+    h.app.run(&commands[0].0, commands[0].1.clone()).unwrap();
+    assert!((copy(&h) - 28.575).abs() < 1e-6, "typed in the window: {}", copy(&h));
+}
+
+/// #44106: every length typed in the window in an inch design is in inches, `p + 1/8` too: both
+/// spacings, both extents and both lists. One in which the unit has no place is refused, unless the
+/// distance type doesn't use it. The command itself reads a formula's numbers in mm, as scripts rely on.
+#[test]
+fn pattern_lengths_typed_in_the_window_are_in_the_designs_unit() {
+    use solidcraft_engine::sketch::PatternDistance;
+    let (mut h, id) = open("sketch.pattern.rectangular");
+    h.app.run("document.units", json!({"units": "in"})).unwrap();
+    h.app.run("parameters.add", json!({"name": "p", "expression": "1"})).unwrap();
+    h.app.dialog.as_mut().unwrap().inputs[0].items = vec![Sel::SketchCurve { id: id.clone(), sketch: None }];
+    let start = h.app.dialog.clone().unwrap();
+    // The dialog with `text` as the first direction's length, or the second's.
+    let sent = |h: &Harness, how: PatternDistance, second: bool, text: &str| {
+        let mut d = start.clone();
+        let Kind::SketchModify(Mod::PatternRect { distance, distance2, count, count2, spacing, spacing2, extent, extent2, list, list2, .. }) =
+            &mut d.kind
+        else {
+            panic!("the pattern window")
+        };
+        (*count, *count2) = if second { ("1".into(), "2".into()) } else { ("2".into(), "1".into()) };
+        let (distance, spacing, extent, list) = if second { (distance2, spacing2, extent2, list2) } else { (distance, spacing, extent, list) };
+        *distance = how;
+        match how {
+            PatternDistance::CountExtent => (*extent, *spacing) = (text.into(), "max(p, 1/4)".into()),
+            PatternDistance::CountList => *list = text.into(),
+            _ => *spacing = text.into(),
+        }
+        apply_commands(&h.app, &d)
+    };
+    for how in [PatternDistance::CountSpacing, PatternDistance::CountExtent, PatternDistance::CountList] {
+        for second in [false, true] {
+            for (text, mm) in [("0.25", 6.35), ("1/4", 6.35), ("p + 1/8", 28.575), ("p / 4", 6.35), ("3 mm", 3.0)] {
+                let what = format!("{how:?} {second} {text}");
+                let commands = sent(&h, how, second, text).unwrap();
+                h.app.run(&commands[0].0, commands[0].1.clone()).unwrap();
+                let sid = h.app.session.active_sketch.unwrap();
+                let at = {
+                    let state = h.app.session.world_state().unwrap();
+                    let sk = &state.sketch(sid).unwrap().sketch;
+                    let copy = &sk.patterns[0].instances[0].curves[0];
+                    sk.point(sk.resolve_point(&format!("{copy}.center")).unwrap()).unwrap()
+                };
+                assert!((at.len() - mm).abs() < 1e-6, "{what}: {at:?}");
+                h.app.run("edit.undo", json!({})).unwrap();
+            }
+            let e = sent(&h, how, second, "max(p, 1/4)").unwrap_err();
+            assert!(e.contains("write the unit of each length in `max(p, 1/4)`"), "{how:?} {second}: {e}");
+        }
+    }
+    let script = json!({"entities": [id], "count": 2, "spacing": "p + 1/8"});
+    let out = h.app.run("sketch.pattern.rectangular", script).unwrap();
+    let copy = out["curves"][0].as_str().unwrap();
+    let sid = h.app.session.active_sketch.unwrap();
+    let state = h.app.session.world_state().unwrap();
+    let sk = &state.sketch(sid).unwrap().sketch;
+    let at = sk.point(sk.resolve_point(&format!("{copy}.center")).unwrap()).unwrap();
+    assert!((at.x - 25.525).abs() < 1e-6, "a script: {at:?}");
 }
 
 #[test]
@@ -3276,4 +3468,24 @@ fn group_properties_preserves_carried_pattern_removals_while_expanding_added_pat
     assert!(b.curves.iter().any(|c| c == "q1") && b.curves.iter().any(|c| c == &q1_copy), "external pattern joined whole: {:?}", b.curves);
     assert_eq!(b.patterns.len(), 1, "only the newly added external pattern is carried now: {:?}", b.patterns);
     assert_eq!(b.patterns[0].pattern, pat2["pattern"].as_str().unwrap());
+}
+
+/// A bare Distance 2 in an inch design draws its dimension where the same length written out does.
+#[test]
+fn two_sided_offset_reads_a_bare_second_distance_in_the_designs_unit() {
+    let (mut h, id) = open("sketch.offset");
+    std::sync::Arc::make_mut(&mut h.app.session.doc).units = "in".into();
+    h.app.dialog.as_mut().unwrap().inputs[0].items = vec![Sel::SketchCurve { id, sketch: None }];
+    let mut arrow = |second: &str| {
+        if let Kind::SketchModify(Mod::Offset { distance, distance2, mode, .. }) = &mut h.app.dialog.as_mut().unwrap().kind {
+            *mode = 1;
+            *distance = "0.5 in".into();
+            *distance2 = second.into();
+        }
+        h.frames(3);
+        crate::scenario::handle_at("arrow2").expect("Distance 2 has its dimension")
+    };
+    let (mm, written, bare) = (arrow("0.25 mm"), arrow("0.25 in"), arrow("0.25"));
+    assert!(bare.distance(written) < 1.0, "{bare:?} vs {written:?}");
+    assert!(bare.distance(mm) > 5.0, "{bare:?} vs {mm:?}");
 }

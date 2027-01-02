@@ -340,6 +340,39 @@ impl FaceSurface {
     }
 }
 
+/// The plane of a spline face whose complete positive-weight control hull is planar
+/// to roundoff and which covers that plane without folding back on itself: a folded sheet
+/// lies in one plane too, but has more area than its outline encloses, so it isn't a flat
+/// side. The record and its parameter curves are unchanged. `forward` is the face's
+/// orientation in its shell, relative to the spline's natural normal.
+///
+/// # Errors
+///
+/// [`Error::Argument`] for a missing face or a surface the conversion refuses.
+pub fn spline_plane(
+    record: &Brep,
+    face: usize,
+    forward: bool,
+) -> Result<Option<crate::datum::Plane>> {
+    use solidcore::eval::planar_tensor::PlanarTensor;
+    let face = record.faces.get(face).ok_or(Error::Argument)?;
+    if !matches!(
+        face.surface,
+        Surface::Spline { .. } | Surface::RationalSpline { .. }
+    ) {
+        return Ok(None);
+    }
+    let surface = solidcore_convert::surface(&face.surface).map_err(|_| Error::Argument)?;
+    let evaluator = solidcore::eval::SurfaceEval::new(&surface).map_err(|_| Error::Argument)?;
+    Ok(PlanarTensor::of(&evaluator, face.domain)
+        .filter(|_| PlanarTensor::runs_one_way(&evaluator))
+        .map(|plane| crate::datum::Plane {
+            origin: triple(plane.origin),
+            normal: triple(plane.oriented_normal(forward)),
+            x: triple(plane.u),
+        }))
+}
+
 /// The torus a face's B-spline or NURBS surface is ([`spline_torus`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SplineTorus {
@@ -505,6 +538,54 @@ impl Analytic {
     }
 }
 
+/// The plane a face surface lies in: a plane's own, or that of a B-spline, polynomial or rational,
+/// whose whole control net lies in one to the rounding of its stored points
+/// (`solidcore::surface::implicit::plane_of_net`). The surface then lies in it too, by the convex
+/// hull of its net, so a file that writes its flat faces as splines is read as one that writes
+/// planes. `None` for any other surface, for a net bowed or twisted by more than that rounding
+/// (however large the face's tolerance), and for one with a weight that is not positive, whose
+/// surface can leave its net's hull.
+#[must_use]
+pub fn support_plane(surface: &Surface) -> Option<Analytic> {
+    use crate::surface_cvs::{kernel_surface, RecordNet};
+    use solidcore::nurbs::b_spline_surface::BSplineSurface;
+    use solidcore::surface::implicit::{plane_of_net, Implicit};
+    let (u, v, net) = match surface {
+        Surface::Plane { .. } | Surface::PlaneThrough { .. } => {
+            let surface = solidcore_convert::surface(surface).ok()?;
+            return match solidcore::geom::datum::surface::analytic_of(&surface).ok()? {
+                solidcore::geom::datum::Analytic::Plane { point, normal } => {
+                    Some(Analytic::Plane {
+                        point: triple(point),
+                        normal: triple(normal),
+                    })
+                }
+                _ => None,
+            };
+        }
+        Surface::Spline {
+            u_knots,
+            v_knots,
+            points,
+        } => (u_knots, v_knots, RecordNet::Plain(points)),
+        Surface::RationalSpline {
+            u_knots,
+            v_knots,
+            homogeneous,
+        } => (u_knots, v_knots, RecordNet::Rational(homogeneous)),
+        _ => return None,
+    };
+    net.hull_box()?;
+    let form = kernel_surface(u, v, net).ok()?;
+    match plane_of_net(&BSplineSurface::from_gw_nurb(&form)).ok()?? {
+        Implicit::Plane { origin, normal } => Some(Analytic::Plane {
+            point: triple(origin),
+            normal: triple(normal),
+        }),
+        _ => None,
+    }
+}
+
 /// Whether `a` and `b` are one surface within `tol` inside the box from `min` to `max`
 /// (`solidcore::query::same_surface::same_surface`): cones (a cylinder is one of half-angle
 /// 0), spheres and tori by the definitions the boolean compares them by, planes when every point
@@ -619,6 +700,40 @@ pub fn its_edges_lie_on_it(
         };
         let tolerance = edge::tolerance(b, e)?;
         if edgeuse::max_edge_face_gap(k, b, eu, false)?.is_some_and(|gap| gap.gap_3d > tolerance) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether face `f` of `b` lies under its edges and vertices as a body's check measures them:
+/// every edge within its tolerance of the surface ([`its_edges_lie_on_it`], `SmBrep::Test` 4) and
+/// every vertex within half its tolerance (`SmBrep::Test` 1 and 3, "Vertex/Face gap across
+/// Edgeuse"): for a reader that chooses between two surfaces for a face, to take the one its edges
+/// and vertices were made on.
+///
+/// # Errors
+/// The kernel's: those of the face's edge and vertex uses and of the gaps' calculation, a
+/// cancellation.
+pub fn its_edges_and_vertices_lie_on_it(
+    k: &Kernel,
+    b: &mut solidcore::topology::Brep,
+    f: solidcore::topology::FaceId,
+) -> solidcore::Result<bool> {
+    use solidcore::topology::{edgeuse::p1 as edgeuse, face::p2 as face, vertexuse};
+    if !its_edges_lie_on_it(k, b, f)? {
+        return Ok(false);
+    }
+    let Some(faceuse) = face::upward_faceuse(b, f)? else {
+        return Ok(false);
+    };
+    // the start of each edge use: every vertex use of the face's loops, where the check's tests 1
+    // and 3 meet them at the edge uses' starts and ends
+    for eu in edgeuse::faceuse_edgeuses(b, faceuse, false, None)? {
+        let Some(vu) = edgeuse::vertexuse(b, eu)? else {
+            continue;
+        };
+        if !vertexuse::lies_on_its_face(k, b, vu)? {
             return Ok(false);
         }
     }

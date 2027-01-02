@@ -50,8 +50,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use solidcore::blend::fillet_section::definition::StationMemo;
 use solidcore::kernel::{
     AddedCrossings, CancelToken, ContactReading, ContactReadings, CornerEnds, DifferencedSpans,
-    Dip, GapClosing, Grazes, HookTurns, KeptShort, Kernel, KernelOptions, Meetings, NodeEnds,
-    PoleReading, PoleReadings, UpstreamFixes,
+    Dip, FarPlanes, GapClosing, Grazes, HookTurns, KeptShort, Kernel, KernelOptions, Meetings,
+    NodeEnds, PoleReading, PoleReadings, UpstreamFixes,
 };
 pub use solidcore::surface::sphere::BallTurn;
 use solidcore::topology::brep::p3::{brep_copy, brep_copy_mapped};
@@ -82,9 +82,9 @@ pub use solidcore::kernel::SharedMemos;
 
 static SHARED_MEMOS: Mutex<Option<SharedMemos>> = Mutex::new(None);
 
-/// Names the memos this session's kernels share ([`fresh`] gives them to every kernel the
-/// pool makes). The application calls it once, beside [`set_fixes`], with the memos its
-/// own kernel pool shares.
+/// Names the memos this session's kernels share ([`call_memos`] gives them to every kernel a
+/// call runs on, one an earlier call left idle among them). The application calls it once,
+/// beside [`set_fixes`], with the memos its own kernel pool shares.
 pub fn set_shared_memos(m: SharedMemos) {
     *SHARED_MEMOS.lock().unwrap_or_else(PoisonError::into_inner) = Some(m);
 }
@@ -286,6 +286,33 @@ pub fn trying_sizes<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
+/// Runs `f` with this thread's calls on memos of their own ([`SharedMemos`]), empty at its start and
+/// dropped at its end. What the shared memos hold changes no answer, only the work, but it depends on
+/// the calls that ran before, so a limit on the polls of `f` would stop it at another place in a
+/// session than in a fresh one. Under this the same calls poll the same number of times.
+pub fn with_memos_of_its_own<R>(f: impl FnOnce() -> R) -> R {
+    with_own_memos(Some(SharedMemos::default()), f)
+}
+
+/// The memos of the work this thread runs on memos of its own ([`with_memos_of_its_own`]), for an
+/// application's own pool of kernels to share as this session's do; `None` outside such work.
+#[must_use]
+pub fn memos_of_its_own() -> Option<SharedMemos> {
+    OWN_MEMOS.with(|m| m.borrow().clone())
+}
+
+/// [`with_memos_of_its_own`] with the memos of the thread that hands this one its work.
+pub(crate) fn with_own_memos<R>(memos: Option<SharedMemos>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<SharedMemos>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OWN_MEMOS.with(|m| m.replace(self.0.take()));
+        }
+    }
+    let _restore = Restore(OWN_MEMOS.with(|m| m.replace(memos)));
+    f()
+}
+
 /// Whether this thread's calls only try sizes ([`trying_sizes`]).
 #[must_use]
 pub fn tries_sizes() -> bool {
@@ -374,14 +401,15 @@ pub(crate) fn later_try() -> bool {
 }
 
 /// Runs `f` with this thread's calls reading contacts by `readings` ([`ContactReadings`]), and
-/// points near poles and where two branches meet as before, putting back the thread's own after it,
-/// also when `f` panics.
+/// points near poles and where two branches meet, and parallel planes of far faces, as before,
+/// putting back the thread's own after it, also when `f` panics.
 fn reading_contacts<R>(readings: ContactReadings, f: impl FnOnce() -> R) -> R {
     let own = CONTACTS.with(|c| c.borrow().clone());
     let readings = readings
         .with_poles(own.poles().clone())
         .with_kept_short(own.kept_short().clone())
-        .with_meetings(own.meetings().clone());
+        .with_meetings(own.meetings().clone())
+        .with_far_planes(own.far_planes());
     with_readings(readings, f)
 }
 
@@ -413,9 +441,14 @@ fn with_readings<R>(readings: ContactReadings, f: impl FnOnce() -> R) -> R {
 /// way. A coil's wall that only touches a cylinder is first given the exact helix they meet along
 /// ([`ContactReading::Exact`], tangency-labs/solidcraft#36481); where that answer does not stand,
 /// the operation runs again as if that had not been given, and what it answers then is settled as
-/// above. The first answer that stands is returned, and the first of all (not the exact helix's)
-/// where none does, with its failure's words and code for [`take_failure_detail`] and
-/// [`take_failure_code`].
+/// above. Where a point between two crossings of an edge and a face joined the nearer of them, it
+/// runs again with that point in the place of both ([`ContactReading::Between`],
+/// tangency-labs/solidcraft#38419). The first answer that stands is returned, and the first of all
+/// (not the exact helix's) where none does, with its failure's words and code for
+/// [`take_failure_detail`] and [`take_failure_code`].
+/// So too where two walls cross at an angle a hair into each other: only the second attempt
+/// reads their patches by a point inside the other wall (tangency-labs/solidcraft#31835), so
+/// whatever builds without that stays as it is.
 ///
 /// Where a curve of one body dips through a plane of the other no deeper than about the tolerance,
 /// the dip is first taken for a touch, and where no answer above stands the operation runs once
@@ -655,7 +688,8 @@ fn settled_by<T>(
 /// [`settling_contacts`]: each reading of the contacts is then tried both ways.
 ///
 /// `stands` is asked only where there was such a line. It is to be `true` for stopped work, which
-/// is then passed on and not tried again.
+/// is then passed on and not tried again. In the try of [`telling_sunk_cylinders`] `attempt` runs
+/// once, as it is.
 pub fn settling_short_lines<T>(attempt: impl FnMut() -> T, stands: impl Fn(&T) -> bool) -> T {
     settling_short_lines_that_join(attempt, stands, |_| true)
 }
@@ -668,6 +702,9 @@ pub fn settling_short_lines_that_join<T>(
     stands: impl Fn(&T) -> bool,
     joins: impl Fn(&T) -> bool,
 ) -> T {
+    if SUNK_APART.with(Cell::get) {
+        return attempt();
+    }
     let readings = CONTACTS.with(|c| c.borrow().clone());
     // (an operation before this one may have noted into the same record)
     readings.forget_short_lines();
@@ -1067,6 +1104,88 @@ pub fn settling_turned_balls<T>(
     first
 }
 
+/// `attempt`, an operation whose booleans may be refused at a finer tolerance than the bodies' own.
+/// Two parallel planes a hair apart whose faces are far from each other are no thin piece, yet
+/// the booleans count them when they choose their tolerance. Most bodies combine there and some
+/// only at their own tolerance, so where such planes were met and the first answer does not stand
+/// (`stands`), the operation runs once more with them left out
+/// ([`solidcore::kernel::FarPlanes`]). The second answer is returned only where it stands, and
+/// else the first, with its failure's words and code for [`take_failure_detail`] and
+/// [`take_failure_code`].
+///
+/// `stands` is asked of an answer only where such planes were met. It is to be `true` for
+/// stopped work, which is then passed on and not tried again.
+pub fn settling_far_planes<T>(mut attempt: impl FnMut() -> T, stands: impl Fn(&T) -> bool) -> T {
+    let own = CONTACTS.with(|c| c.borrow().clone());
+    if own.far_planes().left_out() {
+        return attempt();
+    }
+    let (first, met) = noting_far_planes(&mut attempt);
+    if !met || stands(&first) {
+        return first;
+    }
+    let (words, code) = (take_failure_detail(), take_failure_code());
+    let leaving_out = own.with_far_planes(&FarPlanes::leaving_out());
+    let second = with_readings(leaving_out, &mut attempt);
+    if stands(&second) {
+        return second;
+    }
+    DETAIL.with(|d| d.replace(words));
+    CODE.with(|c| c.set(code));
+    first
+}
+
+/// Runs `attempt` with this thread's readings, and whether its booleans met parallel planes of
+/// faces far from each other ([`settling_far_planes`]).
+pub fn noting_far_planes<T>(attempt: impl FnOnce() -> T) -> (T, bool) {
+    let own = CONTACTS.with(|c| c.borrow().clone());
+    let watched = if own.far_planes().left_out() {
+        FarPlanes::leaving_out()
+    } else {
+        FarPlanes::default()
+    };
+    let answer = with_readings(own.clone().with_far_planes(&watched), attempt);
+    if watched.any_met() {
+        // (an attempt this one is part of met them too)
+        own.far_planes().note_met();
+    }
+    (answer, watched.any_met())
+}
+
+/// Runs `f`, a second try at a boolean that was refused, with the booleans of this thread's calls
+/// at a finer tolerance where a cylinder lies along a flat face, sunk into it by a hair
+/// ([`Kernel::set_sunk_cylinders_apart`], tangency-labs/solidcraft#21194). Such a boolean usually
+/// builds without, and leaves the face whole. That result stays the one it gives, because a later
+/// shell is refused, or comes apart, at a groove so shallow. For the answer of the two that
+/// stands, see [`settling_sunk_cylinders`]; whether a second try can differ at all,
+/// [`has_sunk_cylinder`](crate::boolean::has_sunk_cylinder). That is a later try
+/// ([`trying_again`]), and [`settling_short_lines`] tries once in it: it starts no other.
+pub fn telling_sunk_cylinders<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SUNK_APART.with(|s| s.set(self.0));
+        }
+    }
+    let _restore = Restore(SUNK_APART.with(|s| s.replace(true)));
+    trying_again(f)
+}
+
+/// `first`, a boolean's answer after every other way it is tried, or where it does not stand
+/// (`stands`) that of `second`, the same boolean made once by [`telling_sunk_cylinders`]. Which
+/// answer is returned, and what `stands` is to be, are as for [`settling_by`]. In a later try of the
+/// operation ([`trying_again`]) `first` is returned.
+pub fn settling_sunk_cylinders<T>(
+    first: T,
+    second: impl FnOnce() -> T,
+    stands: impl Fn(&T) -> bool,
+) -> T {
+    if later_try() {
+        return first;
+    }
+    settling_by(first, || telling_sunk_cylinders(second), stands)
+}
+
 /// How this thread's booleans read the spheres of their operands ([`settling_latitudes`]).
 pub(crate) fn ball_reading() -> BallReading {
     BALLS.with(Cell::get)
@@ -1209,9 +1328,13 @@ pub fn noting_grazes<T>(attempt: impl FnOnce() -> T) -> (T, bool) {
 /// tangency-labs/solidcraft#40612). That comes last of these, as it leaves out a thin wedge that
 /// another of them may keep; tries that callers make around this one come after it. It is not tried in a later try either.
 ///
+/// The last of all, on the same terms, is for such a strip that lacked an edge on one of the two
+/// faces: it is given that edge, and the two are one patch ([`ContactReadings::with_strip_edges`],
+/// tangency-labs/solidcraft#43110). What any try before builds stays as it is.
+///
 /// `stands` and `whole` are asked only where a contact was in doubt, an edge was split so, a
 /// vertex was moved so, such a crossing was kept, two faces were taken so, a point was so, two faces
-/// touched so or a wall's own curve was taken.
+/// touched so, a strip lacked an edge or a wall's own curve was taken.
 /// Both are to be `true` for stopped work, which is then passed on and not tried again.
 pub fn settling_splits<T>(
     attempt: impl FnMut() -> T,
@@ -1237,6 +1360,7 @@ pub fn settling_splits_held<T>(
     let in_part = Cell::new(false);
     let past = Cell::new(false);
     let strip = Cell::new(false);
+    let bare_strip = Cell::new(false);
     let own_curve = Cell::new(false);
     let first = settling_contacts_held(
         || {
@@ -1249,6 +1373,7 @@ pub fn settling_splits_held<T>(
                 in_part.set(in_part.get() || readings.along_in_part());
                 past.set(past.get() || readings.point_past_tolerance());
                 strip.set(strip.get() || readings.touched_along_a_strip());
+                bare_strip.set(bare_strip.get() || readings.lacked_strip_edges());
                 own_curve.set(own_curve.get() || readings.took_a_walls_own_curve());
             });
             answer
@@ -1264,6 +1389,7 @@ pub fn settling_splits_held<T>(
         &in_part,
         &past,
         &strip,
+        &bare_strip,
         &own_curve,
     ];
     if !doubts.into_iter().any(Cell::get) {
@@ -1329,9 +1455,83 @@ pub fn settling_splits_held<T>(
             return patched;
         }
     }
+    if bare_strip.get() && !stood && !TRYING_AGAIN.with(Cell::get) && !grazes().are_shared() {
+        let (edged, stands) = again(ContactReadings::with_strip_edges);
+        if stands {
+            return edged;
+        }
+    }
     DETAIL.with(|d| d.replace(words));
     CODE.with(|c| c.set(code));
     first
+}
+
+/// `attempt`, an operation on bodies read with a cylinder written on a face where the cylinder
+/// found in the face's NURBS form differs from it by rounding (tangency-labs/solidcraft#38997):
+/// far from the origin, some operations build only on the written cylinder (#29904) and others
+/// only on the found one, which every face was read on before. Where a body was read so in the
+/// operation ([`note_written_cylinder`]) or had been before (`kept_written`, for the bodies whose
+/// form was kept), and the first answer does not stand (`stands`), the operation runs once more
+/// with every such face read on the found cylinder ([`cylinders_as_found`]), and the second
+/// answer, `stands` asked of it in that reading too, is returned only where it stands; else the
+/// first, with its failure's words and code for [`take_failure_detail`] and
+/// [`take_failure_code`]. The tries that only a first try is given do not start again in the
+/// second ([`trying_again`]).
+///
+/// `stands` can cost a full check, so it is asked only of an operation with such a body.
+/// `stands` is to be `true` for stopped work, which is then passed on and not tried again.
+pub fn settling_cylinders<T>(
+    mut attempt: impl FnMut() -> T,
+    stands: impl Fn(&T) -> bool,
+    kept_written: impl FnOnce() -> bool,
+) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CYLINDERS_AS_FOUND.with(|c| c.set(self.0));
+        }
+    }
+    let noted = READ_WRITTEN.with(|c| c.replace(false));
+    let first = attempt();
+    let read_written = READ_WRITTEN.with(|c| c.replace(noted || c.get()));
+    if cylinders_as_found() || !(read_written || kept_written()) || stands(&first) {
+        return first;
+    }
+    let (words, code) = (take_failure_detail(), take_failure_code());
+    let (second, second_stands) = {
+        let _restore = Restore(CYLINDERS_AS_FOUND.with(|c| c.replace(true)));
+        let second = trying_again(&mut attempt);
+        let second_stands = stands(&second);
+        (second, second_stands)
+    };
+    if second_stands {
+        return second;
+    }
+    DETAIL.with(|d| d.replace(words));
+    CODE.with(|c| c.set(code));
+    first
+}
+
+/// Says that a body was read on this thread with a face on its written cylinder where the one found
+/// in the face's NURBS form differs, for the operation it was read for ([`settling_cylinders`]).
+pub fn note_written_cylinder() {
+    READ_WRITTEN.with(|c| c.set(true));
+}
+
+/// What `attempt` gives, and whether a body was read on a written cylinder in it
+/// ([`note_written_cylinder`]): for a first try made before [`settling_cylinders`], which is to be
+/// told of it.
+pub fn noting_written_cylinders<T>(attempt: impl FnOnce() -> T) -> (T, bool) {
+    let noted = READ_WRITTEN.with(|c| c.replace(false));
+    let made = attempt();
+    let written = READ_WRITTEN.with(|c| c.replace(noted || c.get()));
+    (made, written)
+}
+
+/// Whether this thread reads a face written as a cylinder on the cylinder found in its NURBS
+/// form, as every face was read before #29904 ([`settling_cylinders`]).
+pub fn cylinders_as_found() -> bool {
+    CYLINDERS_AS_FOUND.with(Cell::get)
 }
 
 /// The names of the fixes the kernel runs with now.
@@ -1453,6 +1653,7 @@ where
     let (fixes, certify) = (current_fixes(), certifies());
     let (contacts, grazes) = (CONTACTS.with(|c| c.borrow().clone()), grazes());
     let (fuel, token) = (crate::fuel::current(), crate::cancel::current());
+    let own_memos = memos_of_its_own();
     let run_loop = || loop {
         if stop.load(Ordering::Acquire) {
             break;
@@ -1473,15 +1674,19 @@ where
         }
     };
     let as_caller = || {
-        with_thread_fixes(Some(fixes), || {
-            certifying(certify, || {
-                let meetings = contacts.meetings().clone();
-                with_readings(ContactReadings::default().with_meetings(meetings), || {
-                    reading_contacts(contacts.clone(), || {
-                        holding_grazes(grazes.clone(), || {
-                            crate::fuel::within(fuel, || match &token {
-                                Some(t) => crate::cancel::within(t, run_loop),
-                                None => run_loop(),
+        with_own_memos(own_memos.clone(), || {
+            with_thread_fixes(Some(fixes), || {
+                certifying(certify, || {
+                    let as_here = ContactReadings::default()
+                        .with_meetings(contacts.meetings().clone())
+                        .with_far_planes(contacts.far_planes());
+                    with_readings(as_here, || {
+                        reading_contacts(contacts.clone(), || {
+                            holding_grazes(grazes.clone(), || {
+                                crate::fuel::within(fuel, || match &token {
+                                    Some(t) => crate::cancel::within(t, run_loop),
+                                    None => run_loop(),
+                                });
                             });
                         });
                     });
@@ -1508,24 +1713,25 @@ where
         .collect()
 }
 
-/// The memos the calls this thread makes share, when the application named none
-/// ([`set_shared_memos`]): every kernel a call or its workers run on shares them for the call
-/// ([`run_with`], [`run_parallel`]), so what one of this thread's calls worked out serves its
-/// next ones, whichever pooled kernel each ran on, and other threads' calls add nothing to them.
-/// `None` when the application named memos: those are every kernel's already ([`fresh`]).
-fn thread_memos() -> Option<SharedMemos> {
+/// The memos a call this thread makes shares: every kernel the call or its workers run on shares
+/// them for the call ([`run_with`], [`run_parallel`]). They are the application's when it named
+/// some ([`set_shared_memos`]), also on a kernel that waited idle from before it named them: such
+/// a kernel kept its own for good, and proved again what every other kernel had proved
+/// (tangency-labs/solidcraft#41979). When it named none they are this thread's own, so what one
+/// of its calls worked out serves its next ones, whichever pooled kernel each ran on, and other
+/// threads' calls add nothing to them.
+fn call_memos() -> SharedMemos {
     let named = SHARED_MEMOS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .is_some();
-    if named {
-        return None;
-    }
-    Some(THREAD_MEMOS.with(|m| {
-        m.borrow_mut()
-            .get_or_insert_with(SharedMemos::default)
-            .clone()
-    }))
+        .clone();
+    named.unwrap_or_else(|| {
+        THREAD_MEMOS.with(|m| {
+            m.borrow_mut()
+                .get_or_insert_with(SharedMemos::default)
+                .clone()
+        })
+    })
 }
 
 /// A kernel for a call: the idle one given back last, or a fresh one when none is idle.
@@ -1544,6 +1750,7 @@ fn take() -> Kernel {
 fn start_clean(k: &mut Kernel) {
     *k.blend_station_memo.borrow_mut() = StationMemo::default();
     k.context.set_doing_boolean(false);
+    k.trying_size = false;
 }
 
 /// A call's kernel, fit to use again, back among the idle ones (dropped when [`most_idle`] wait
@@ -1622,9 +1829,11 @@ where
         let certify = k.certify_geometry;
         let trying = k.trying_size;
         let at_vertex = k.trims_meet_at_vertex();
+        let sunk_apart = k.sunk_cylinders_apart();
         let contacts = k.contact_readings().clone();
         // the caller's memos, which a pooled kernel may hold another thread's in place of
         let memos = k.shared_memos();
+        let on_own_memos = memos_of_its_own().is_some();
         let call = CURRENT.with(Cell::get);
         #[cfg(test)]
         let counter_fn = COUNTED.with(Cell::get).map(|(counter, _)| counter);
@@ -1672,6 +1881,7 @@ where
                     wk.certify_geometry = certify;
                     wk.trying_size = trying;
                     wk.set_trims_meet_at_vertex(at_vertex);
+                    wk.set_sunk_cylinders_apart(sunk_apart);
                     wk.set_contact_readings(contacts);
                     #[cfg(test)]
                     let w_start = counter_fn.map(|counter| counter(&wk.work_counters));
@@ -1684,7 +1894,7 @@ where
                     let unfit = stop.load(Ordering::Acquire)
                         || wk.cancel.as_ref().is_some_and(CancelToken::is_cancelled);
                     wk.cancel = None;
-                    if !unfit {
+                    if !unfit && !on_own_memos {
                         give_back(wk);
                     }
                     #[cfg(test)]
@@ -1750,8 +1960,11 @@ where
 struct Empty(Option<(u64, u64)>);
 
 thread_local! {
-    /// The memos this thread's calls share when the application names none ([`thread_memos`]).
+    /// The memos this thread's calls share when the application names none ([`call_memos`]).
     static THREAD_MEMOS: std::cell::RefCell<Option<SharedMemos>> =
+        const { std::cell::RefCell::new(None) };
+    /// The memos of the work this thread runs on memos of its own ([`with_memos_of_its_own`]).
+    static OWN_MEMOS: std::cell::RefCell<Option<SharedMemos>> =
         const { std::cell::RefCell::new(None) };
     /// This thread's own fixes, when it named some ([`set_thread_fixes`]).
     static THREAD_FIXES: Cell<Option<UpstreamFixes>> = const { Cell::new(None) };
@@ -1767,9 +1980,16 @@ thread_local! {
     static COMBINING: Cell<bool> = const { Cell::new(false) };
     /// How this thread's booleans read spheres ([`settling_latitudes`]).
     static BALLS: Cell<BallReading> = const { Cell::new(BallReading::USUAL) };
+    /// Whether this thread reads written cylinders as found ([`settling_cylinders`]).
+    static CYLINDERS_AS_FOUND: Cell<bool> = const { Cell::new(false) };
+    /// Whether this thread read a body on a written cylinder ([`note_written_cylinder`]).
+    static READ_WRITTEN: Cell<bool> = const { Cell::new(false) };
     /// When this thread's shells close their narrow gaps, and whether one was refused with them
     /// left open ([`settling_narrow_gaps`]).
     static GAPS: Cell<(GapClosing, bool)> = const { Cell::new((GapClosing::AfterRefusal, false)) };
+    /// Whether the booleans of this thread's calls tell a cylinder from the flat face it is sunk
+    /// a hair into ([`telling_sunk_cylinders`]).
+    static SUNK_APART: Cell<bool> = const { Cell::new(false) };
     /// How this thread's calls read contacts ([`settling_contacts`]).
     static CONTACTS: std::cell::RefCell<ContactReadings> =
         std::cell::RefCell::new(ContactReadings::default());
@@ -2271,15 +2491,15 @@ fn run_work(
         || fuel_limit.is_some()
         || token.as_ref().is_some_and(|c| c.polls().is_some());
     let mut k = if counted { fresh() } else { take() };
-    if let Some(memos) = thread_memos() {
-        k.share_memos(&memos);
-    }
+    let own_memos = memos_of_its_own();
+    k.share_memos(&own_memos.clone().unwrap_or_else(call_memos));
     start_clean(&mut k);
     k.fixes = current_fixes();
     k.certify_geometry = certifies();
     k.trying_size = TRYING_SIZES.with(Cell::get);
     k.set_trims_meet_at_vertex(crate::blend::in_looser_try());
     k.set_contact_readings(CONTACTS.with(|c| c.borrow().clone().with_grazes(&grazes())));
+    k.set_sunk_cylinders_apart(SUNK_APART.with(Cell::get));
     // The call's fuel: a tank the kernel's checks spend, joined with the application's token
     // so that either stops it. Counting changes nothing the kernel computes.
     let tank = match fuel_limit {
@@ -2435,7 +2655,10 @@ fn run_work(
         Some((hook, why, code, inputs))
     });
     drop(depth);
-    give_back(k);
+    // a kernel on memos of this work's own is no use to the next call
+    if own_memos.is_none() {
+        give_back(k);
+    }
     if let Some((hook, why, code, inputs)) = report {
         IN_HOOK.with(|h| h.set(true));
         // A panicking callback loses nothing of the call's result.
@@ -2515,11 +2738,37 @@ pub fn with_body<T: Answer>(
     body: &Body,
     f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>,
 ) -> Result<T> {
+    with_body_keeping(call, body, true, f)
+}
+
+/// [`with_body`] for a question about `body` whose kernel calls take `&mut Brep`: whatever `f`
+/// answers, the body is put back as it was and counts as not changed, so a blend refused after
+/// the question leaves the count a retry expects ([`crate::body::expecting_unchanged`]). A body
+/// another call changed since that count is still answered [`Error::ChangedMeanwhile`].
+///
+/// # Errors
+/// As [`with_body`].
+pub(crate) fn ask_body<T: Answer>(
+    call: &'static str,
+    body: &Body,
+    f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>,
+) -> Result<T> {
+    with_body_keeping(call, body, false, f)
+}
+
+/// [`with_body`], or with `keep` not set [`ask_body`].
+fn with_body_keeping<T: Answer>(
+    call: &'static str,
+    body: &Body,
+    keep: bool,
+    f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>,
+) -> Result<T> {
     let mut f = Some(f);
     let out = Cell::new(None);
     with_body_erased(
         call,
         body,
+        keep,
         &mut |k, br| {
             let Some(f) = f.take() else {
                 return Err(session_invoked_twice("solidcore_ops::session::with_body"));
@@ -2539,6 +2788,7 @@ pub fn with_body<T: Answer>(
 fn with_body_erased(
     call: &'static str,
     body: &Body,
+    keep: bool,
     f: &mut dyn FnMut(&mut Kernel, &mut Brep) -> solidcore::Result<Option<Error>>,
     discard: &mut dyn FnMut(),
 ) -> Result<()> {
@@ -2562,6 +2812,11 @@ fn with_body_erased(
             let log_before = k.blend_face_log.clone();
             let mut committed = false;
             let r = catch_unwind(AssertUnwindSafe(|| {
+                if !keep {
+                    // asked of a copy: the body itself keeps its write stamps, by which a blend
+                    // told that its input passed its caller's check knows it is that body still
+                    return b.with_rollback_untouched(|br| f(k, br), |_| false);
+                }
                 b.with_rollback(
                     |br| f(k, br),
                     |result| {
@@ -2575,8 +2830,8 @@ fn with_body_erased(
             }));
             if !committed || r.is_err() {
                 k.blend_face_log = log_before;
-                if !elsewhere {
-                    // (solidcraft#41907) a blend given up has no ends
+                if keep && !elsewhere {
+                    // (solidcraft#41907) a blend given up has no ends; a question gives up none
                     solidcore::blend::fillet_executive::session::forget_ends_elsewhere();
                 }
                 // put back as it was: as it was counted

@@ -257,6 +257,45 @@ fn two_components_with_the_same_mesh_share_one_file() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A leg of 3 kg with its centre and inertia given, mirrored as opposite hand: each robot export
+/// writes the same mass, the centre 5 mm from the other end of the 40 mm block, xy and xz with the
+/// other sign, and the sphere it collides as (#44912). It weighed the drawn block and collided as
+/// its mesh.
+#[test]
+fn a_mirrored_part_has_its_mass_override_in_every_robot_export() {
+    let mut s = Session::default();
+    run(&mut s, "component.create", json!({"name": "Leg"}));
+    run(&mut s, "solid.box", json!({"length": 40, "width": 20, "height": 10, "corner": [0, 0, 0], "body_name": "Leg"}));
+    run(&mut s, "body.collision", json!({"body": "Leg", "shape": "sphere"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    let given = json!({"component": "Leg", "mass": 3, "com": [5, 6, 7], "inertia": [0.02, 0.03, 0.04, 0.001, 0.002, 0.003]});
+    run(&mut s, "component.physical_override", given);
+    let plane = json!({"origin": [-50, 0, 0], "normal": [1, 0, 0]});
+    run(&mut s, "component.mirror", json!({"components": ["Leg:1"], "plane": plane, "as": "opposite_hand"}));
+    let d = temp("mirrored-mass");
+    let mut export = |command: &str, to: &str, written: &str| -> String {
+        run(&mut s, command, json!({"path": d.join(to).to_string_lossy()}));
+        std::fs::read_to_string(d.join(written)).unwrap()
+    };
+    let mjcf = export("file.export_mjcf", "legs.xml", "legs.xml");
+    assert!(mjcf.contains(r#"<inertial pos="0.035 0.006 0.007" mass="3" fullinertia="0.02 0.03 0.04 -0.001 -0.002 0.003"/>"#), "{mjcf}");
+    assert_eq!(mjcf.matches(r#"<geom type="sphere" size="0.02" pos="0.02 0.01 0.005""#).count(), 2, "{mjcf}");
+    let urdf = export("file.export_urdf", "legs.urdf", "legs.urdf");
+    assert_eq!(urdf.matches(r#"<mass value="3"/>"#).count(), 2, "{urdf}");
+    for line in
+        [r#"<origin xyz="0.035 0.006 0.007" rpy="0 0 0"/>"#, r#"<inertia ixx="0.02" ixy="-0.001" ixz="-0.002" iyy="0.03" iyz="0.003" izz="0.04"/>"#]
+    {
+        assert!(urdf.contains(line), "{line}: {urdf}");
+    }
+    run(&mut s, "file.export_sdf", json!({"path": d.join("Legs").to_string_lossy(), "kinematics": true}));
+    let sdf = std::fs::read_to_string(d.join("Legs/model.sdf")).unwrap();
+    let link = sdf.split("<link name=\"Leg__mirror_\">").nth(1).and_then(|l| l.split("</link>").next()).unwrap_or_default();
+    for line in ["<pose>0.035 0.006 0.007 0 0 0</pose>", "<mass>3</mass>", "<ixy>-0.001</ixy>", "<ixz>-0.002</ixz>", "<iyz>0.003</iyz>", "<sphere>"] {
+        assert!(link.contains(line), "{line}: {sdf}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Simple collision shapes (#35273): a rod of radius 5 and 40 mm along x, its collision shape left
 /// Automatic, collides as a cylinder of its radius and length centred 20 mm along it; a plate given
 /// a sphere by hand keeps its sphere. Left off, the default, the rod collides as its mesh. No
@@ -416,5 +455,55 @@ fn an_sdf_model_exports_a_components_decal_on_every_occurrence() {
     let folder = d.join("Pack");
     let r = run(&mut s, "file.export_sdf", json!({"path": folder.to_string_lossy(), "name": "Pack"}));
     assert_eq!((r["bodies"].as_u64(), r["decals"].as_u64()), (Some(2), Some(2)), "{r}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A robot export writes one colour for a body, so a face painted another colour is left out:
+/// URDF, MJCF and SDF each say so and name the body. Before, their warnings were empty.
+#[test]
+fn a_robot_export_says_when_face_colours_are_left_out() {
+    let d = temp("face-colours");
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10, "body_name": "Plate"}));
+    run(&mut s, "appearance.assign", json!({"bodies": ["Plate"], "color": "#0000ff"}));
+    let said = |s: &mut Session, format: &str, command: &str, to: &str| -> Vec<String> {
+        let reply = run(s, command, json!({"path": d.join(to).to_string_lossy()}));
+        let warnings = reply["warnings"].as_array().cloned().unwrap_or_default();
+        warnings.iter().filter_map(Value::as_str).filter(|w| w.contains("face colours")).map(|w| w.replace(format, "X")).collect()
+    };
+    let exports = [("URDF", "file.export_urdf", "p.urdf"), ("MJCF", "file.export_mjcf", "p.xml"), ("SDF", "file.export_sdf", "Plate")];
+    for (format, command, to) in exports {
+        assert_eq!(said(&mut s, format, command, to), Vec::<String>::new(), "{format}: the body's colour is kept");
+    }
+    run(&mut s, "appearance.assign", json!({"faces": [[20, 15, 10]], "color": "#ff0000"}));
+    for (format, command, to) in exports {
+        let note = "X keeps no colours of single faces, so face colours are left out for 1 body: `Plate`";
+        assert_eq!(said(&mut s, format, command, to), [note], "{format}");
+    }
+    // A model of chosen bodies names none it does not write.
+    run(&mut s, "solid.box", json!({"corner": [100, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "Plain"}));
+    let reply = run(&mut s, "file.export_sdf", json!({"path": d.join("Plain").to_string_lossy(), "bodies": ["Plain"]}));
+    let warnings = reply["warnings"].to_string();
+    assert!(!warnings.contains("face colours"), "{warnings}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A model of one link names its bodies as they are placed: choosing a second placement of a
+/// painted part by that name still warns, under that name.
+#[test]
+fn an_sdf_model_of_a_chosen_placement_says_when_face_colours_are_left_out() {
+    let d = temp("face-colours-placed");
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10, "body_name": "Plate"}));
+    run(&mut s, "appearance.assign", json!({"faces": [[20, 15, 10]], "color": "#ff0000"}));
+    let part = run(&mut s, "component.from_bodies", json!({"bodies": ["Plate"]}));
+    let component = s.doc.occurrences.last().map(|o| o.component).unwrap_or_else(|| panic!("no occurrence: {part}"));
+    run(&mut s, "occurrence.copy", json!({"component": component, "translate": [100, 0, 0]}));
+    let placed = s.world_state().unwrap();
+    let second = placed.bodies.last().unwrap().name.clone();
+    assert_ne!(second, "Plate", "the second placement has a name of its own");
+    let reply = run(&mut s, "file.export_sdf", json!({"path": d.join("Placed").to_string_lossy(), "bodies": [second]}));
+    let warnings = reply["warnings"].to_string();
+    assert!(warnings.contains("face colours are left out for 1 body"), "{second}: {warnings}");
     let _ = std::fs::remove_dir_all(&d);
 }
