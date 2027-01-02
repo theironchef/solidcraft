@@ -6,40 +6,48 @@ use std::borrow::Cow;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
-use serde_json::Value;
+use serde_json::{Value, json};
 use solidcraft_geom::Vec3Geom;
 use solidcraft_kernel::api::record::Vec3;
 use solidcraft_kernel::{Construction, Continuity, MAX_CHAIN_CURVES};
 
 use super::check::whole;
-use super::types::{IdOrName, Point3, StringList, present};
+use super::surface_mirror::is_mirror;
+use super::types::{IdOrName, PlaneOrFace, Point3, StringList, present};
 use crate::params;
 
 /// Rebuild one face of a surface body so that its boundary nearest a picked edge chain of another
 /// body lies on that chain and repeats that body's shape there up to `order`, or nearest a sketch's
 /// curves runs along them, while the opposite boundary keeps its place. The body keeps its name: a match changes it rather than making one.
 #[derive(Debug, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[schemars(deny_unknown_fields, transform = target_unless_mirror)]
 pub struct MatchSurfaceParams {
     /// The surface body whose face is rebuilt, by name.
     #[serde(deserialize_with = "body")]
     pub body: String,
     #[serde(default)]
     pub faces: Option<MatchFaces>,
-    /// What the seam must meet: a body, by name (with `edges`), or a sketch's curves.
-    #[serde(deserialize_with = "target")]
-    pub target: MatchTarget,
+    /// What the seam must meet: a body, by name (with `edges`), or a sketch's curves. With
+    /// `order` mirror it can be left out: the picked edges are then `body`'s own.
+    #[serde(default, deserialize_with = "target")]
+    #[schemars(with = "MatchTarget")]
+    pub target: Option<MatchTarget>,
     /// Points on one edge chain of the target body: the rebuilt boundary takes its place. Needed
     /// with a body as the target, and only then.
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "MatchEdges")]
     pub edges: Option<MatchEdges>,
     /// How closely the seam follows the target: `g1` (tangent), `g2` (curvature, the default) or
-    /// `g3`, in any case. A curve as the target sets it: `g0` (position) alone, `g1` with a
-    /// `direction` or a `surface`.
+    /// `g3`; or `mirror`: the picked edges lie in a mirror plane, which the rebuilt face leaves at a
+    /// right angle, so that its mirror image carries on from it smoothly. In any case. A curve as the
+    /// target sets it: `g0` (position) alone, `g1` with a `direction` or a `surface`.
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "MatchOrder")]
     pub order: Option<MatchOrder>,
+    /// With `order` mirror: the mirror plane, or a planar face in it. Left out, it is found from the
+    /// picked edges, which must then not be straight.
+    #[serde(default)]
+    pub plane: Option<PlaneOrFace>,
     /// Whether the body's other faces stay, joined to the rebuilt one. Default: true;
     /// `timeline.redefine` without it keeps what the match has. False leaves the rebuilt face alone in
     /// the body, and of several faces on one surface rebuilds the first, not the picked one, as
@@ -62,6 +70,17 @@ pub struct MatchSurfaceParams {
     pub participants: Option<StringList>,
 }
 
+/// The handler takes a match with no `target`, or with a `plane`, only with `order` mirror.
+fn target_unless_mirror(schema: &mut Schema) {
+    let mirror = json!({"properties": {"order": {"pattern": "^\\s*[mM][iI][rR][rR][oO][rR]\\s*$"}, "target": {"type": "string"}}, "required": ["order", "edges"]});
+    let with_target = json!({"properties": {"plane": {"type": "null"}}, "required": ["target"]});
+    schema.insert("anyOf".into(), json!([with_target, mirror]));
+    // Left out is not the same as `null`, which the handler refuses.
+    if let Some(target) = schema.pointer_mut("/properties/target").and_then(Value::as_object_mut) {
+        target.remove("default");
+    }
+}
+
 /// A body name, with the handler's message for anything that isn't text.
 fn body<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     match Value::deserialize(d)? {
@@ -71,8 +90,8 @@ fn body<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 }
 
 /// The target, with the handler's message for anything it doesn't take.
-fn target<'de, D: Deserializer<'de>>(d: D) -> Result<MatchTarget, D::Error> {
-    MatchTarget::read(&Value::deserialize(d)?).map_err(|why| D::Error::custom(whole(why)))
+fn target<'de, D: Deserializer<'de>>(d: D) -> Result<Option<MatchTarget>, D::Error> {
+    MatchTarget::read(&Value::deserialize(d)?).map(Some).map_err(|why| D::Error::custom(whole(why)))
 }
 
 /// What a match's seam must meet.
@@ -257,18 +276,22 @@ impl JsonSchema for MatchEdges {
     }
 }
 
-/// A match's continuity, as `params::continuity` reads it for a match (g1 to g3), with its messages.
+/// A match's continuity, as `params::continuity` reads it for a match (g1 to g3), with its
+/// messages, or `None` for `mirror`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MatchOrder(pub Continuity);
+pub struct MatchOrder(pub Option<Continuity>);
 
 impl<'de> Deserialize<'de> for MatchOrder {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Value::deserialize(d)?;
+        if is_mirror(Some(&v)) {
+            return Ok(MatchOrder(None));
+        }
         // What a curve as the target sets: the handler refuses it with a body.
         if v.as_str().and_then(Continuity::parse) == Some(Continuity::G0) {
-            return Ok(MatchOrder(Continuity::G0));
+            return Ok(MatchOrder(Some(Continuity::G0)));
         }
-        params::continuity("surface.match", Some(&v), "`order`", Construction::Match).map(MatchOrder).map_err(|e| match e {
+        params::continuity("surface.match", Some(&v), "`order`", Construction::Match).map(|g| MatchOrder(Some(g))).map_err(|e| match e {
             crate::EngineError::BadParams { msg, .. } => D::Error::custom(whole(msg)),
             other => D::Error::custom(whole(other.to_string())),
         })
@@ -283,6 +306,6 @@ impl JsonSchema for MatchOrder {
         true
     }
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({"type": "string", "pattern": "^[gG][0123]$"})
+        json_schema!({"type": "string", "pattern": "^([gG][0123]|\\s*[mM][iI][rR][rR][oO][rR]\\s*)$"})
     }
 }
