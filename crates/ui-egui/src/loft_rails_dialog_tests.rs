@@ -627,11 +627,16 @@ fn the_surface_loft_dialog_takes_a_sketch_point_and_keeps_it_through_an_edit() {
     h.step(&json!({"call": "ui.start", "params": {"command": "surface.loft"}})).unwrap();
     h.frames(3);
     assert!(h.widget("Tip").is_none(), "no Tip row before a sketch point is picked");
+    assert!(h.widget("Merge tangent edges").is_some());
     let picks = vec![Sel::Profile { sketch: base, index: 0 }, Sel::SketchPoint { id: format!("{apex}:p1") }];
     let d = h.app.dialog.as_mut().unwrap();
     assert!(d.inputs[0].accept & crate::selection::POINTS != 0, "the sections take a sketch point");
     d.inputs[0].items.clone_from(&picks);
+    // Ticked before the point was picked: a loft to a point takes no merged edges.
+    let Kind::Surface(Surf::Loft { merge_tangent, .. }) = &mut d.kind else { panic!("{:?}", d.kind) };
+    *merge_tangent = true;
     h.frames(3);
+    assert!(h.widget("Merge tangent edges").is_none());
     assert!(h.widget("Tip").is_some(), "the Tip row shows with a sketch point among the sections");
     let listed = crate::loft_sections::listed(&h.app.session, &h.app.dialog.as_ref().unwrap().kind, &picks);
     assert_eq!(listed.iter().map(|l| l.what.as_str()).collect::<Vec<_>>(), ["Base, 1 profile", "Apex, point"]);
@@ -1184,6 +1189,47 @@ fn a_surface_loft_kept_between_two_sections_keeps_them_through_an_edit() {
     h.frames(3);
     ok(&mut h);
     assert_eq!(kept(&h), None);
+}
+
+#[test]
+fn guided_surface_loft_keeps_alignment_and_weights_through_an_edit() {
+    let mut h = Harness::new();
+    h.call("ui.resize", json!({"width":1280,"height":720}));
+    for (name, z, body) in [("Base", 0, "Support"), ("High", 40, "FarSupport")] {
+        h.app.run("sketch.create", json!({"name":name, "plane":{"origin":[0,0,z],"x_dir":[1,0,0],"y_dir":[0,1,0]}})).unwrap();
+        h.app.run("sketch.line", json!({"points":[[0,0],[10,0]],"ids":["section"]})).unwrap();
+        h.app.run("sketch.finish", json!({})).unwrap();
+        h.app.run("surface.extrude", json!({"sketch":name,"curves":["section"],"distance":10,"body_name":body})).unwrap();
+    }
+    h.app.run("sketch.create", json!({"plane":"XZ","name":"Guide"})).unwrap();
+    h.app.run("sketch.line", json!({"points":[[10,-10],[10,-40]],"ids":["rail"]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.app
+        .run(
+            "surface.loft",
+            json!({
+                "sections":[{"body":"Support","edges":[[5,0,10]]},{"body":"FarSupport","edges":[[5,0,40]]}],
+                "rails":[{"sketch":"Guide","curves":["rail"]}],
+                "continuity":["g1","g2"],"guide_alignment":[true,false],"crown":[-0.5,0.0]
+            }),
+        )
+        .unwrap();
+    let name = h.app.session.doc.features.last().unwrap().name.clone();
+    h.step(&json!({"call":"ui.editFeature","params":{"feature":name}})).unwrap();
+    h.frames(8);
+    assert!(h.widget("Align guide to start surface").is_some());
+    assert!(h.widget("Align guide to end surface").is_some());
+    ok(&mut h);
+    let FeatureKind::SurfaceLoft { guide_alignment, crown, .. } = &h.app.session.doc.find_feature(&name).unwrap().kind else { panic!() };
+    assert_eq!(*guide_alignment, Some([true, false]));
+    assert_eq!(*crown, [-0.5, 0.0]);
+
+    edit(&mut h, &name);
+    click(&mut h, "dialog:loft:sections:reverse");
+    ok(&mut h);
+    let FeatureKind::SurfaceLoft { guide_alignment, crown, .. } = &h.app.session.doc.find_feature(&name).unwrap().kind else { panic!() };
+    assert_eq!(*guide_alignment, Some([false, true]));
+    assert_eq!(*crown, [0.0, -0.5]);
 }
 
 /// A loft with a section on a flat 3D sketch loop (#32026) opens no Loft dialog, which would
